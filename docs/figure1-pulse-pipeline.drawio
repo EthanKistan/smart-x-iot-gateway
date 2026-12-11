@@ -1,0 +1,97 @@
+<mxfile host="app.diagrams.net" agent="draw.io" type="device">
+  <diagram name="Pulse pipeline" id="fig1">
+    <mxGraphModel dx="1400" dy="760" grid="0" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1200" pageHeight="470" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+
+        <mxCell id="title" value="Figure 1 &#8212; How a raw reading becomes something the eye catches on its own" style="text;html=1;align=left;verticalAlign=middle;fontFamily=Arial;fontSize=15;fontStyle=1;fontColor=#1F2733;" vertex="1" parent="1">
+          <mxGeometry x="30" y="24" width="800" height="26" as="geometry" />
+        </mxCell>
+
+        <mxCell id="n1" value="&lt;b&gt;ESP32 uplink&lt;/b&gt;&lt;br&gt;&lt;font color=&quot;#4A5566&quot;&gt;float / int / bool&lt;br&gt;every 1.2 s&lt;/font&gt;" style="rounded=1;arcSize=10;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#44546A;strokeWidth=2;fontFamily=Arial;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="30" y="150" width="180" height="96" as="geometry" />
+        </mxCell>
+
+        <mxCell id="n2" value="&lt;b&gt;Rolling baseline&lt;/b&gt;&lt;br&gt;&lt;font color=&quot;#4A5566&quot;&gt;60-reading window&lt;br&gt;mean and std. deviation&lt;/font&gt;" style="rounded=1;arcSize=10;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#44546A;strokeWidth=2;fontFamily=Arial;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="250" y="150" width="200" height="96" as="geometry" />
+        </mxCell>
+
+        <mxCell id="n3" value="&lt;b&gt;Severity score&lt;/b&gt;&lt;br&gt;&lt;font color=&quot;#4A5566&quot;&gt;deviation and envelope&lt;br&gt;reduced to 0.0 &#8211; 1.0&lt;/font&gt;" style="rounded=1;arcSize=10;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#44546A;strokeWidth=2;fontFamily=Arial;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="490" y="150" width="190" height="96" as="geometry" />
+        </mxCell>
+
+        <mxCell id="n4" value="&lt;b&gt;Visual channels&lt;/b&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#F2F6FA;strokeColor=#44546A;strokeWidth=2;fontFamily=Arial;fontSize=13;verticalAlign=top;spacingTop=8;" vertex="1" parent="1">
+          <mxGeometry x="720" y="110" width="230" height="176" as="geometry" />
+        </mxCell>
+
+        <mxCell id="c1" value="Hue &#8212; which fault" style="rounded=1;arcSize=20;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#8A96A6;fontFamily=Arial;fontSize=12;fontStyle=1;align=left;spacingLeft=32;" vertex="1" parent="1">
+          <mxGeometry x="736" y="148" width="198" height="34" as="geometry" />
+        </mxCell>
+        <mxCell id="c1d" value="" style="ellipse;html=1;fillColor=#C0392B;strokeColor=none;" vertex="1" parent="1">
+          <mxGeometry x="748" y="158" width="14" height="14" as="geometry" />
+        </mxCell>
+
+        <mxCell id="c2" value="Sweep rate &#8212; how urgent" style="rounded=1;arcSize=20;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#8A96A6;fontFamily=Arial;fontSize=12;fontStyle=1;align=left;spacingLeft=32;" vertex="1" parent="1">
+          <mxGeometry x="736" y="190" width="198" height="34" as="geometry" />
+        </mxCell>
+        <mxCell id="c2d" value="" style="ellipse;html=1;fillColor=#44546A;strokeColor=none;opacity=40;" vertex="1" parent="1">
+          <mxGeometry x="745" y="199" width="17" height="17" as="geometry" />
+        </mxCell>
+        <mxCell id="c2e" value="" style="ellipse;html=1;fillColor=#44546A;strokeColor=none;" vertex="1" parent="1">
+          <mxGeometry x="749" y="203" width="9" height="9" as="geometry" />
+        </mxCell>
+
+        <mxCell id="c3" value="Position &#8212; triage order" style="rounded=1;arcSize=20;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#8A96A6;fontFamily=Arial;fontSize=12;fontStyle=1;align=left;spacingLeft=32;" vertex="1" parent="1">
+          <mxGeometry x="736" y="232" width="198" height="34" as="geometry" />
+        </mxCell>
+        <mxCell id="c3a" value="" style="rounded=0;html=1;fillColor=#44546A;strokeColor=none;" vertex="1" parent="1">
+          <mxGeometry x="746" y="240" width="18" height="4" as="geometry" />
+        </mxCell>
+        <mxCell id="c3b" value="" style="rounded=0;html=1;fillColor=#8A96A6;strokeColor=none;" vertex="1" parent="1">
+          <mxGeometry x="746" y="247" width="12" height="4" as="geometry" />
+        </mxCell>
+        <mxCell id="c3c" value="" style="rounded=0;html=1;fillColor=#B7C0CC;strokeColor=none;" vertex="1" parent="1">
+          <mxGeometry x="746" y="254" width="7" height="4" as="geometry" />
+        </mxCell>
+
+        <mxCell id="n5" value="&lt;b&gt;Operator&lt;/b&gt;&lt;br&gt;&lt;font color=&quot;#4A5566&quot;&gt;notices,&lt;br&gt;then acts&lt;/font&gt;" style="rounded=1;arcSize=10;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#44546A;strokeWidth=2;fontFamily=Arial;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="990" y="150" width="150" height="96" as="geometry" />
+        </mxCell>
+
+        <mxCell id="e1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#44546A;strokeWidth=2;endArrow=block;endFill=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" edge="1" parent="1" source="n1" target="n2">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#44546A;strokeWidth=2;endArrow=block;endFill=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" edge="1" parent="1" source="n2" target="n3">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#44546A;strokeWidth=2;endArrow=block;endFill=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" edge="1" parent="1" source="n3" target="n4">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e4" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#44546A;strokeWidth=2;endArrow=block;endFill=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" edge="1" parent="1" source="n4" target="n5">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <mxCell id="brk" value="" style="shape=curlyBracket;whiteSpace=wrap;html=1;rounded=1;direction=north;strokeColor=#C0392B;strokeWidth=2;flipV=1;" vertex="1" parent="1">
+          <mxGeometry x="720" y="298" width="230" height="18" as="geometry" />
+        </mxCell>
+        <mxCell id="brkt" value="Perceived pre-attentively,&lt;br&gt;before any value is read" style="text;html=1;align=center;fontFamily=Arial;fontSize=12;fontColor=#C0392B;" vertex="1" parent="1">
+          <mxGeometry x="700" y="320" width="270" height="34" as="geometry" />
+        </mxCell>
+
+        <mxCell id="e5" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;dashed=1;strokeColor=#8A96A6;strokeWidth=2;endArrow=block;endFill=1;exitX=0.5;exitY=1;entryX=0.5;entryY=1;" edge="1" parent="1" source="n1" target="n5">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="120" y="410" />
+              <mxPoint x="1065" y="410" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e5t" value="Without the visual encoding the operator has to read and compare the numbers first" style="text;html=1;align=center;fontFamily=Arial;fontSize=12;fontColor=#5B6675;" vertex="1" parent="1">
+          <mxGeometry x="290" y="418" width="620" height="20" as="geometry" />
+        </mxCell>
+
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

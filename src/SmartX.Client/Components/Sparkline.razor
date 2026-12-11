@@ -1,0 +1,59 @@
+@* Plain polyline rather than a charting library, so the grid can paint a hundred of these
+   without pulling in third-party JavaScript. *@
+
+<svg class="spark" viewBox="0 0 100 30" preserveAspectRatio="none" role="img"
+     aria-label="@AriaLabel">
+    @if (_points is not null)
+    {
+        <polyline points="@_points" fill="none" stroke="@Stroke" stroke-width="1.4"
+                  vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round" />
+        <circle cx="@_lastX.ToString("0.##", CultureInfo.InvariantCulture)"
+                cy="@_lastY.ToString("0.##", CultureInfo.InvariantCulture)"
+                r="1.8" fill="@Stroke" vector-effect="non-scaling-stroke" />
+    }
+</svg>
+
+@code {
+    [Parameter, EditorRequired] public double[] Values { get; set; } = [];
+    [Parameter] public string Stroke { get; set; } = "currentColor";
+    [Parameter] public string AriaLabel { get; set; } = "Recent readings";
+
+    private string? _points;
+    private double _lastX;
+    private double _lastY;
+
+    protected override void OnParametersSet()
+    {
+        if (Values.Length < 2)
+        {
+            _points = null;
+            return;
+        }
+
+        var min = Values.Min();
+        var max = Values.Max();
+        var span = max - min;
+
+        // A flat series would divide by zero, so draw it down the middle instead.
+        if (span < 1e-9) span = 1d;
+
+        var step = 100d / (Values.Length - 1);
+        var builder = new System.Text.StringBuilder(Values.Length * 12);
+
+        for (var i = 0; i < Values.Length; i++)
+        {
+            var x = i * step;
+            var y = 28d - ((Values[i] - min) / span * 26d);
+
+            if (i > 0) builder.Append(' ');
+            builder.Append(x.ToString("0.##", CultureInfo.InvariantCulture))
+                   .Append(',')
+                   .Append(y.ToString("0.##", CultureInfo.InvariantCulture));
+
+            _lastX = x;
+            _lastY = y;
+        }
+
+        _points = builder.ToString();
+    }
+}

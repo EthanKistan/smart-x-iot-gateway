@@ -1,0 +1,152 @@
+@implements IDisposable
+@inject SmartXApiClient Api
+@inject OperatorSession Session
+
+<nav class="sidebar" aria-label="Main">
+    <div class="brand">
+        <div class="brand-mark">SX</div>
+        <div class="brand-text">
+            <strong>Smart-X</strong>
+            <span>IoT Mesh Gateway</span>
+        </div>
+    </div>
+
+    <div>
+        <div class="nav-label">Console</div>
+
+        <NavLink class="nav-item" href="" Match="NavLinkMatch.All">
+            <span class="idx">&#8962;</span>
+            <span>
+                <span class="nm">Home</span>
+                <span class="sub">What Smart-X is</span>
+            </span>
+        </NavLink>
+
+        <NavLink class="nav-item" href="dashboard">
+            <span class="idx">&#9638;</span>
+            <span>
+                <span class="nm">Dashboard</span>
+                <span class="sub">Your shift, start here</span>
+            </span>
+        </NavLink>
+
+        <NavLink class="nav-item" href="issues">
+            <span class="idx">!</span>
+            <span>
+                <span class="nm">Issue Board</span>
+                <span class="sub">Report, own, resolve</span>
+            </span>
+            @if (_health is not null && Session.Summary is { OpenIssues: > 0 } summary)
+            {
+                <span class="count-pill" title="Open issues when your shift started">@summary.OpenIssues</span>
+            }
+        </NavLink>
+
+        <NavLink class="nav-item" href="about">
+            <span class="idx">i</span>
+            <span>
+                <span class="nm">About</span>
+                <span class="sub">Purpose &amp; design</span>
+            </span>
+        </NavLink>
+    </div>
+
+    <div>
+        <div class="nav-label">Architectural pillars</div>
+
+        <NavLink class="nav-item sec-ingestion" href="ingestion">
+            <span class="idx">01</span>
+            <span>
+                <span class="nm">Sensor Data Ingestion</span>
+                <span class="sub">Telemetry &amp; registration</span>
+            </span>
+        </NavLink>
+
+        <NavLink class="nav-item sec-stream" href="command-stream">
+            <span class="idx">02</span>
+            <span>
+                <span class="nm">Real-Time Command Stream</span>
+                <span class="sub">Queues, commands, insights</span>
+            </span>
+        </NavLink>
+
+        <NavLink class="nav-item sec-topology" href="topology">
+            <span class="idx">03</span>
+            <span>
+                <span class="nm">Network Topology</span>
+                <span class="sub">Graphs &amp; mesh routing</span>
+            </span>
+        </NavLink>
+    </div>
+
+    <div class="gateway-state">
+        @if (Session.Profile is { } profile)
+        {
+            <a class="operator-chip" href="dashboard">
+                <strong>@profile.Name</strong>
+                <span>@profile.Rank · @profile.Points pts · @profile.VisitStreak-day streak</span>
+            </a>
+        }
+
+        <span class="line">
+            <span class="dot @(_health is null ? "down" : "up")"></span>
+            @(_health is null ? "Gateway unreachable" : "Gateway online")
+        </span>
+        <span class="line mono">@Api.BaseAddress</span>
+        @if (_health is not null)
+        {
+            <span class="line mono">
+                @_health.Devices nodes &middot; @_health.Packets.ToString("N0") packets
+            </span>
+        }
+    </div>
+</nav>
+
+@code {
+    private GatewayHealth? _health;
+    private PeriodicTimer? _timer;
+    private CancellationTokenSource? _cts;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _cts = new CancellationTokenSource();
+        Session.Changed += OnSessionChanged;
+
+        await Task.WhenAll(PollAsync(), Session.InitialiseAsync());
+
+        _timer = new PeriodicTimer(TimeSpan.FromSeconds(5));
+        _ = LoopAsync(_cts.Token);
+    }
+
+    private async Task LoopAsync(CancellationToken token)
+    {
+        try
+        {
+            while (await _timer!.WaitForNextTickAsync(token))
+            {
+                await PollAsync();
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Component disposed; nothing to do.
+        }
+    }
+
+    private async Task PollAsync()
+    {
+        var result = await Api.GetAsync<GatewayHealth>("api/health", _cts?.Token ?? default);
+        _health = result.Succeeded ? result.Value : null;
+    }
+
+    private void OnSessionChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose()
+    {
+        Session.Changed -= OnSessionChanged;
+        _cts?.Cancel();
+        _timer?.Dispose();
+        _cts?.Dispose();
+    }
+}

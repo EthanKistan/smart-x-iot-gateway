@@ -1,0 +1,426 @@
+@page "/dashboard"
+@implements IAsyncDisposable
+@inject SmartXApiClient Api
+@inject OperatorSession Session
+
+<PageTitle>Dashboard · Smart-X</PageTitle>
+
+@if (!Session.IsSignedIn)
+{
+    <h1>Dashboard</h1>
+    <p>The dashboard is built around your shift. Tell the gateway who you are to see what changed since you were last here.</p>
+    <SignInCard OnSignedIn="LoadAsync" />
+}
+else
+{
+    var profile = Session.Profile;
+    var summary = Session.Summary;
+
+    <div class="dash-head">
+        <div>
+            <h1>@Greeting, @Session.Name</h1>
+            <p>
+                @if (summary is { FirstVisit: true })
+                {
+                    <text>Your first shift on Smart-X. From now on, this page opens with what changed while you were away.</text>
+                }
+                else if (summary?.Since is { } since)
+                {
+                    <text>Since your last shift ended @IssueCard.Ago(since) (@since.ToLocalTime().ToString("ddd d MMM, HH:mm")).</text>
+                }
+            </p>
+        </div>
+        <button class="ghost tiny" @onclick="Session.SignOutAsync">Not @Session.Name?</button>
+    </div>
+
+    @if (Session.Error is not null)
+    {
+        <div class="notice bad">@Session.Error</div>
+    }
+    @if (_notice is not null)
+    {
+        <div class="notice ok">@_notice</div>
+    }
+    @if (_error is not null)
+    {
+        <div class="notice bad">@_error</div>
+    }
+
+    @* ------------------------------------------------ while you were away *@
+    @if (summary is not null && !summary.FirstVisit)
+    {
+        <div class="panel away">
+            <div class="panel-head">
+                <div>
+                    <h2>While you were away</h2>
+                    <p>What the gateway recorded between your last shift and now.</p>
+                </div>
+                @if (summary.PointsAwarded > 0)
+                {
+                    <span class="chip good">+@summary.PointsAwarded for checking in today</span>
+                }
+            </div>
+
+            <div class="stat-row">
+                <div class="stat">
+                    <div class="k">Fleet integrity</div>
+                    <div class="v small">
+                        @(summary.FleetScoreThen?.ToString("0.0") ?? "—") &rarr; @summary.FleetScoreNow.ToString("0.0")
+                        @if (summary.FleetScoreThen is { } then)
+                        {
+                            var delta = summary.FleetScoreNow - then;
+                            <span class="delta @(delta >= 0 ? "up" : "down")">@(delta >= 0 ? "+" : "")@delta.ToString("0.0")</span>
+                        }
+                    </div>
+                </div>
+                <div class="stat">
+                    <div class="k">Anomalies</div>
+                    <div class="v small" style="color:@(summary.AnomaliesSince > 0 ? "var(--anomalous)" : "var(--nominal)")">@summary.AnomaliesSince</div>
+                </div>
+                <div class="stat">
+                    <div class="k">Envelope breaches</div>
+                    <div class="v small" style="color:@(summary.BreachesSince > 0 ? "var(--critical)" : "var(--nominal)")">@summary.BreachesSince</div>
+                </div>
+                <div class="stat">
+                    <div class="k">Issues raised</div>
+                    <div class="v small">@summary.IssuesOpenedSince</div>
+                </div>
+                <div class="stat">
+                    <div class="k">Issues resolved</div>
+                    <div class="v small" style="color:var(--nominal)">@summary.IssuesResolvedSince</div>
+                </div>
+            </div>
+
+            @if (summary.MostAffected.Count > 0)
+            {
+                <h3 style="margin-top:1rem">Nodes that misbehaved</h3>
+                <div class="table-scroll">
+                    <table>
+                        <thead><tr><th>Node</th><th>Anomalies</th><th>Breaches</th><th>Score now</th><th></th></tr></thead>
+                        <tbody>
+                            @foreach (var device in summary.MostAffected)
+                            {
+                                <tr>
+                                    <td><strong>@device.DisplayName</strong> <span class="mono dim">@device.MacAddress</span></td>
+                                    <td class="mono">@device.Anomalies</td>
+                                    <td class="mono">@device.Breaches</td>
+                                    <td class="mono">@(device.CurrentScore?.ToString("0.0") ?? "—")</td>
+                                    <td><a href="issues?mac=@device.MacAddress">Report an issue</a></td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+            else
+            {
+                <div class="empty">A quiet stretch — no node raised an anomaly while you were away.</div>
+            }
+        </div>
+    }
+
+    <div class="grid cols-2">
+        @* ------------------------------------------------ your progress *@
+        @if (profile is not null)
+        {
+            <div class="panel">
+                <div class="panel-head">
+                    <div>
+                        <h2>Your progress</h2>
+                        <p>@profile.VisitCount @(profile.VisitCount == 1 ? "shift" : "shifts") since @profile.FirstSeen.ToLocalTime().ToString("d MMM yyyy").</p>
+                    </div>
+                    <span class="rank">@profile.Rank</span>
+                </div>
+
+                <div class="stat-row">
+                    <div class="stat"><div class="k">Points</div><div class="v small">@profile.Points</div></div>
+                    <div class="stat">
+                        <div class="k">Visit streak</div>
+                        <div class="v small">@profile.VisitStreak @(profile.VisitStreak == 1 ? "day" : "days")</div>
+                    </div>
+                    <div class="stat"><div class="k">Best streak</div><div class="v small">@profile.BestVisitStreak</div></div>
+                    <div class="stat"><div class="k">Resolved</div><div class="v small">@profile.IssuesResolved</div></div>
+                </div>
+
+                @if (profile.NextRank is not null)
+                {
+                    <div class="progress-label">
+                        <span>@profile.PointsToNextRank points to <strong>@profile.NextRank</strong></span>
+                        <span class="mono">@profile.Points / @profile.NextRankThreshold</span>
+                    </div>
+                    <div class="progress"><i style="width:@ProgressPercent(profile)%"></i></div>
+                }
+                else
+                {
+                    <p class="hint">Top rank reached. The leaderboard is all that is left.</p>
+                }
+
+                @if (summary is { StreakExtended: true })
+                {
+                    <div class="notice ok" style="margin-top:.8rem">Streak extended to @profile.VisitStreak days. Come back tomorrow to keep it going.</div>
+                }
+                else if (profile.VisitStreak >= 1)
+                {
+                    <p class="hint">Check in again tomorrow to extend your streak.</p>
+                }
+
+                <h3 style="margin-top:.9rem">Earning points</h3>
+                <ul class="plain compact">
+                    <li>Check in once a day <span class="mono">+@OperatorProgress.PointsForDailyVisit</span></li>
+                    <li>Report an issue against a node <span class="mono">+@OperatorProgress.PointsForReport</span></li>
+                    <li>Take ownership of an open issue <span class="mono">+@OperatorProgress.PointsForAcknowledge</span></li>
+                    <li>Resolve an issue and record the fix <span class="mono">+@OperatorProgress.PointsForResolve</span></li>
+                </ul>
+            </div>
+        }
+
+        @* ------------------------------------------------ fleet right now *@
+        <div class="panel">
+            <div class="panel-head">
+                <div>
+                    <h2>The fleet right now</h2>
+                    <p>Live from the pulse grid. Refreshes every @RefreshInterval.TotalSeconds.ToString("0") seconds.</p>
+                </div>
+                <a href="ingestion">Open the grid &rarr;</a>
+            </div>
+
+            <div class="stat-row" style="margin-bottom:.8rem">
+                <div class="stat"><div class="k">Integrity</div><div class="v small">@(_grid?.FleetIntegrityScore.ToString("0.0") ?? "—")</div></div>
+                <div class="stat"><div class="k">Nominal</div><div class="v small" style="color:var(--nominal)">@(_grid?.NominalCount.ToString() ?? "—")</div></div>
+                <div class="stat"><div class="k">Degraded</div><div class="v small" style="color:var(--anomalous)">@(_grid?.DegradedCount.ToString() ?? "—")</div></div>
+                <div class="stat"><div class="k">Offline</div><div class="v small" style="color:var(--offline)">@(_grid?.OfflineCount.ToString() ?? "—")</div></div>
+            </div>
+
+            @if (_grid is null || _grid.TriageFeed.Count == 0)
+            {
+                <div class="empty">Every registered node is tracking its baseline.</div>
+            }
+            else
+            {
+                @foreach (var device in _grid.TriageFeed.Take(3))
+                {
+                    <div class="triage-item" style="--state:@StateColour(device.State)">
+                        <span class="swatch"></span>
+                        <span class="tile-state">@device.State.ToString().ToUpperInvariant()</span>
+                        <span class="why"><span class="who">@device.DisplayName</span> — @device.Headline</span>
+                        <a class="tiny-link" href="issues?mac=@device.MacAddress">Report</a>
+                    </div>
+                }
+            }
+        </div>
+    </div>
+
+    <div class="grid cols-2">
+        @* ------------------------------------------------ open issues *@
+        <div class="panel">
+            <div class="panel-head">
+                <div>
+                    <h2>Open issues</h2>
+                    <p>
+                        @(_issues?.Count ?? 0) open,
+                        @(_issues?.Count(i => i.Status == IssueStatus.Open) ?? 0) waiting for someone to take them.
+                    </p>
+                </div>
+                <a href="issues">Issue board &rarr;</a>
+            </div>
+
+            @if (_issues is null)
+            {
+                <div class="empty">Loading…</div>
+            }
+            else if (_issues.Count == 0)
+            {
+                <div class="empty">Nothing open. Spot something on the grid? <a href="issues">Report it</a>.</div>
+            }
+            else
+            {
+                @foreach (var issue in _issues.Take(4))
+                {
+                    <IssueCard Issue="issue" Compact="true" OnChanged="OnIssueChangedAsync" />
+                }
+            }
+        </div>
+
+        @* ------------------------------------------------ leaderboard *@
+        <div class="panel">
+            <div class="panel-head">
+                <div>
+                    <h2>Leaderboard</h2>
+                    <p>Points across everyone who has worked a shift.</p>
+                </div>
+            </div>
+
+            @if (_leaders is null || _leaders.Count == 0)
+            {
+                <div class="empty">No one on the board yet.</div>
+            }
+            else
+            {
+                <div class="table-scroll">
+                    <table>
+                        <thead><tr><th>#</th><th>Operator</th><th>Rank</th><th>Points</th><th>Streak</th><th>Resolved</th></tr></thead>
+                        <tbody>
+                            @for (var i = 0; i < _leaders.Count; i++)
+                            {
+                                var leader = _leaders[i];
+                                <tr class="@(string.Equals(leader.Name, Session.Name, StringComparison.OrdinalIgnoreCase) ? "me" : "")">
+                                    <td class="mono">@(i + 1)</td>
+                                    <td><strong>@leader.Name</strong></td>
+                                    <td>@leader.Rank</td>
+                                    <td class="mono">@leader.Points</td>
+                                    <td class="mono">@leader.VisitStreak</td>
+                                    <td class="mono">@leader.IssuesResolved</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+    </div>
+
+    @* ------------------------------------------------ navigation hub *@
+    <h2 style="margin:1.2rem 0 .7rem">Go to</h2>
+    <div class="grid cols-3">
+        <a class="pillar active sec-ingestion" href="ingestion">
+            <span class="step">Pillar 01 · Live</span>
+            <h2>Signal Integrity Grid</h2>
+            <p>Every node as a tile, ranked triage above it, and each node's score, streak and tier.</p>
+            <span class="status">Open the grid &rarr;</span>
+        </a>
+        <a class="pillar active sec-ingestion" href="ingestion?tab=registry">
+            <span class="step">Pillar 01 · Live</span>
+            <h2>Node Registry</h2>
+            <p>Register, edit and deregister nodes, and attach configs, logs and photos to them.</p>
+            <span class="status">Manage nodes &rarr;</span>
+        </a>
+        <a class="pillar active sec-ingestion" href="ingestion?tab=diagnostics">
+            <span class="step">Pillar 01 · Live</span>
+            <h2>Pipeline Diagnostics</h2>
+            <p>Burst uplinks through the jagged buffer, meter aggregation, and the recursive topology walk.</p>
+            <span class="status">Run diagnostics &rarr;</span>
+        </a>
+        <a class="pillar active" href="issues">
+            <span class="step">Operators</span>
+            <h2>Issue Board</h2>
+            <p>Report problems against nodes, take ownership of them, and record what fixed them.</p>
+            <span class="status">Open the board &rarr;</span>
+        </a>
+        <a class="pillar active sec-stream" href="command-stream">
+            <span class="step">Pillar 02 · Live</span>
+            <h2>Real-Time Command Stream</h2>
+            <p>The live packet queues, manual overrides with undo, device search, and suggested actions.</p>
+            <span class="status">Open the stream &rarr;</span>
+        </a>
+        <a class="pillar active sec-topology" href="topology">
+            <span class="step">Pillar 03 · Live</span>
+            <h2>Network Topology</h2>
+            <p>The mesh map, routes by MAC, failure simulation, and the historical telemetry log.</p>
+            <span class="status">Open the topology &rarr;</span>
+        </a>
+    </div>
+}
+
+@code {
+    private static readonly TimeSpan RefreshInterval = TimeSpan.FromSeconds(10);
+
+    private PulseGridDto? _grid;
+    private List<IssueDto>? _issues;
+    private List<LeaderboardEntryDto>? _leaders;
+    private string? _error;
+    private string? _notice;
+
+    private PeriodicTimer? _timer;
+    private CancellationTokenSource? _cts;
+
+    private static string Greeting => DateTime.Now.Hour switch
+    {
+        < 12 => "Good morning",
+        < 17 => "Good afternoon",
+        _ => "Good evening"
+    };
+
+    protected override async Task OnInitializedAsync()
+    {
+        _cts = new CancellationTokenSource();
+        Session.Changed += OnSessionChanged;
+
+        await Session.InitialiseAsync();
+        await LoadAsync();
+
+        _timer = new PeriodicTimer(RefreshInterval);
+        _ = PollAsync(_cts.Token);
+    }
+
+    private async Task PollAsync(CancellationToken token)
+    {
+        try
+        {
+            while (await _timer!.WaitForNextTickAsync(token))
+            {
+                await LoadAsync();
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Navigated away.
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        var token = _cts?.Token ?? default;
+
+        // Three independent reads, so they go out together rather than one after another.
+        var gridTask = Api.GetAsync<PulseGridDto>("api/telemetry/pulse-grid", token);
+        var issuesTask = Api.GetAsync<List<IssueDto>>("api/issues", token);
+        var leadersTask = Api.GetAsync<List<LeaderboardEntryDto>>("api/operators/leaderboard?take=5", token);
+        await Task.WhenAll(gridTask, issuesTask, leadersTask);
+
+        var grid = await gridTask;
+        var issues = await issuesTask;
+        var leaders = await leadersTask;
+
+        if (grid.Succeeded) _grid = grid.Value;
+        if (issues.Succeeded) _issues = issues.Value!.Where(i => i.Status != IssueStatus.Resolved).ToList();
+        if (leaders.Succeeded) _leaders = leaders.Value;
+
+        _error = grid.Succeeded ? (issues.Succeeded ? leaders.Error : issues.Error) : grid.Error;
+    }
+
+    private async Task OnIssueChangedAsync(IssueActionResultDto result)
+    {
+        _notice = $"{result.Issue.Status} \"{result.Issue.Title}\" · +{result.PointsAwarded} points.";
+        await LoadAsync();
+    }
+
+    // Progress within the current rank band rather than from zero, so the bar visibly moves.
+    private static string ProgressPercent(OperatorProfileDto profile)
+    {
+        var floor = OperatorProgress.RankThreshold(profile.Points);
+        var span = Math.Max(1, profile.NextRankThreshold - floor);
+        var percent = Math.Clamp((profile.Points - floor) * 100d / span, 0d, 100d);
+        return percent.ToString("0.#", CultureInfo.InvariantCulture);
+    }
+
+    private static string StateColour(HealthState state) => state switch
+    {
+        HealthState.Nominal => "var(--nominal)",
+        HealthState.Drifting => "var(--drifting)",
+        HealthState.Anomalous => "var(--anomalous)",
+        HealthState.Critical => "var(--critical)",
+        _ => "var(--offline)"
+    };
+
+    private void OnSessionChanged() => InvokeAsync(StateHasChanged);
+
+    public ValueTask DisposeAsync()
+    {
+        Session.Changed -= OnSessionChanged;
+        _cts?.Cancel();
+        _timer?.Dispose();
+        _cts?.Dispose();
+        return ValueTask.CompletedTask;
+    }
+}

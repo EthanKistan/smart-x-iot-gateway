@@ -1,0 +1,1020 @@
+@page "/ingestion"
+@implements IAsyncDisposable
+@inject SmartXApiClient Api
+@inject IngestionState State
+@using Tab = SmartX.Client.Services.IngestionTab
+
+<PageTitle>Ingestion &amp; Telemetry · Smart-X</PageTitle>
+
+<h1>Sensor Data Ingestion and Telemetry</h1>
+<p>
+    Every node below reports through the API at <span class="mono">@Api.BaseAddress</span>.
+    The grid refreshes every @RefreshInterval.TotalSeconds.ToString("0") seconds, and an anomaly
+    stays raised for @SignalIntegrityEngine.AlertHoldSeconds.ToString("0") seconds so a one-reading
+    spike is still on screen when you look.
+</p>
+
+<div class="tabs">
+    <button class="tab @(_tab == Tab.Grid ? "on" : "")" @onclick="() => _tab = Tab.Grid">Signal Integrity Grid</button>
+    <button class="tab @(_tab == Tab.Registry ? "on" : "")" @onclick="() => _tab = Tab.Registry">Node Registry</button>
+    <button class="tab @(_tab == Tab.Diagnostics ? "on" : "")" @onclick="() => _tab = Tab.Diagnostics">Pipeline Diagnostics</button>
+</div>
+
+@if (_gridError is not null)
+{
+    <div class="notice bad">@_gridError</div>
+}
+
+@* ============================================================= PULSE GRID *@
+@if (_tab == Tab.Grid)
+{
+    <div class="stat-row" style="margin-bottom:1.1rem">
+        <div class="stat">
+            <div class="k">Fleet integrity</div>
+            <div class="v">@(_grid is null ? "—" : _grid.FleetIntegrityScore.ToString("0.0"))</div>
+        </div>
+        <div class="stat">
+            <div class="k">Nominal</div>
+            <div class="v" style="color:var(--nominal)">@(_grid?.NominalCount.ToString() ?? "—")</div>
+        </div>
+        <div class="stat">
+            <div class="k">Degraded</div>
+            <div class="v" style="color:var(--anomalous)">@(_grid?.DegradedCount.ToString() ?? "—")</div>
+        </div>
+        <div class="stat">
+            <div class="k">Offline</div>
+            <div class="v" style="color:var(--offline)">@(_grid?.OfflineCount.ToString() ?? "—")</div>
+        </div>
+        <div class="stat">
+            <div class="k">Packets</div>
+            <div class="v small">@(_grid?.TotalPackets.ToString("N0") ?? "—")</div>
+        </div>
+    </div>
+
+    <div class="panel">
+        <div class="panel-head">
+            <div>
+                <h2>Automated triage</h2>
+                <p>Anything not nominal, worst first.</p>
+            </div>
+            <span class="chip">updated @(_grid?.GeneratedAt.ToLocalTime().ToString("HH:mm:ss") ?? "—")</span>
+        </div>
+
+        @if (_grid is null || _grid.TriageFeed.Count == 0)
+        {
+            <div class="empty">Every registered node is tracking its baseline.</div>
+        }
+        else
+        {
+            @foreach (var device in _grid.TriageFeed)
+            {
+                <div class="triage-item" style="--state:@Colour(device.State)">
+                    <span class="swatch"></span>
+                    <span class="tile-state">@device.State.ToString().ToUpperInvariant()</span>
+                    <span class="why">
+                        <span class="who">@device.DisplayName</span> — @device.Headline
+                        &middot; @device.Location
+                    </span>
+                    <span class="z">@device.ZScore.ToString("0.0")σ</span>
+                    <a class="tiny-link" href="issues?mac=@device.MacAddress">Report</a>
+                </div>
+            }
+        }
+    </div>
+
+    <div class="panel">
+        <div class="panel-head">
+            <div>
+                <h2>Signal Integrity Pulse Grid</h2>
+                <p>
+                    Colour says which fault; the sweep along each tile's head rule runs faster the
+                    worse it gets. The tier badge and clean streak are the node's running record.
+                </p>
+            </div>
+        </div>
+
+        @if (_grid is null)
+        {
+            <div class="empty">Waiting for the first grid frame…</div>
+        }
+        else if (_grid.Devices.Count == 0)
+        {
+            <div class="empty">No nodes registered yet. Add one from the Node Registry tab.</div>
+        }
+        else
+        {
+            <div class="pulse-grid">
+                @foreach (var device in _grid.Devices)
+                {
+                    <PulseTile Device="device"
+                               Selected="@(_selectedMac == device.MacAddress)"
+                               OnSelected="SelectDeviceAsync" />
+                }
+            </div>
+        }
+    </div>
+
+    @if (_selected is not null)
+    {
+        <div class="panel">
+            <div class="panel-head">
+                <div>
+                    <h2>@_selected.DisplayName</h2>
+                    <p class="mono">@_selected.MacAddress · @_selected.Metric · @_selected.Category</p>
+                </div>
+                <div class="btn-row">
+                    <a class="button tiny" href="issues?mac=@_selected.MacAddress">Report an issue</a>
+                    <button class="ghost tiny" @onclick="() => { _selected = null; _selectedMac = null; }">Close</button>
+                </div>
+            </div>
+
+            <div class="stat-row" style="margin-bottom:1rem">
+                <div class="stat"><div class="k">Latest</div><div class="v small">@_selected.LatestValue.ToString("0.##") @_selected.Unit</div></div>
+                <div class="stat"><div class="k">Rolling mean</div><div class="v small">@_selected.RollingMean.ToString("0.##")</div></div>
+                <div class="stat"><div class="k">Std dev</div><div class="v small">@_selected.RollingStdDev.ToString("0.###")</div></div>
+                <div class="stat"><div class="k">Integrity</div><div class="v small">@_selected.SignalIntegrityScore.ToString("0.0")</div></div>
+                <div class="stat"><div class="k">Best streak</div><div class="v small">@_selected.BestStreak</div></div>
+                <div class="stat"><div class="k">Anomalies</div><div class="v small">@_selected.AnomalyCount</div></div>
+            </div>
+
+            @if (_deploymentPath is not null)
+            {
+                <div class="notice info">
+                    Recursive path lookup: <span class="mono">@_deploymentPath</span>
+                </div>
+            }
+
+            @if (_recent.Count > 0)
+            {
+                <div class="table-scroll">
+                    <table>
+                        <thead><tr><th>Captured</th><th>Value</th><th>Unit</th></tr></thead>
+                        <tbody>
+                            @foreach (var reading in _recent.Take(12))
+                            {
+                                <tr>
+                                    <td class="mono">@reading.CapturedAt.ToLocalTime().ToString("HH:mm:ss.fff")</td>
+                                    <td class="mono">@reading.Value.ToString("0.###")</td>
+                                    <td>@reading.Unit</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+    }
+}
+
+@* ============================================================= REGISTRY *@
+@if (_tab == Tab.Registry)
+{
+    <div class="grid cols-2">
+        <div class="panel">
+            <div class="panel-head">
+                <div>
+                    <h2>@(IsEditing ? "Edit node" : "Register a node")</h2>
+                    <p>
+                        @if (IsEditing)
+                        {
+                            <text>Editing <span class="mono">@_editingMac</span>. Its rolling window, score and files carry through unchanged.</text>
+                        }
+                        else
+                        {
+                            <text>Validated on the client and re-validated by the API before it reaches the registry.</text>
+                        }
+                    </p>
+                </div>
+                @if (IsEditing && EditingImage is { } current)
+                {
+                    <img class="thumb lg" src="@ImageUrl(current)" alt="Current image for @_registration.DisplayName" />
+                }
+            </div>
+
+            @if (_registerNotice is not null)
+            {
+                <div class="notice @(_registerOk ? "ok" : "bad")">@_registerNotice</div>
+            }
+
+            <EditForm Model="_registration" OnValidSubmit="SubmitAsync" FormName="register">
+                <DataAnnotationsValidator />
+
+                <div class="field">
+                    <label for="mac">Device MAC address</label>
+                    <InputText id="mac" @bind-Value="_registration.MacAddress" placeholder="A4:CF:12:0B:11:09" disabled="@IsEditing" />
+                    <ValidationMessage For="() => _registration.MacAddress" />
+                    @if (IsEditing)
+                    {
+                        <span class="hint">The MAC is the node's identity and cannot change. To move a node to a new address, deregister it and register the new one.</span>
+                    }
+                </div>
+
+                <div class="field-row">
+                    <div class="field">
+                        <label for="name">Display name</label>
+                        <InputText id="name" @bind-Value="_registration.DisplayName" placeholder="Bed C Moisture" />
+                        <ValidationMessage For="() => _registration.DisplayName" />
+                    </div>
+                    <div class="field">
+                        <label for="cat">Category</label>
+                        <InputSelect id="cat" @bind-Value="_registration.Category">
+                            @foreach (var category in Enum.GetValues<SensorCategory>())
+                            {
+                                <option value="@category">@category.Label()</option>
+                            }
+                        </InputSelect>
+                    </div>
+                </div>
+
+                <div class="field">
+                    <label for="loc">Deployment location</label>
+                    <InputText id="loc" @bind-Value="_registration.Location"
+                               placeholder="Facility A / Zone 1 / Sub-Zone B" />
+                    <ValidationMessage For="() => _registration.Location" />
+                    <span class="hint">Slash-separated tiers — this string is what the recursive validator folds into a tree.</span>
+                </div>
+
+                <div class="field-row">
+                    <div class="field">
+                        <label for="metric">Metric</label>
+                        <InputText id="metric" @bind-Value="_registration.Metric" placeholder="soil_moisture" disabled="@IsEditing" />
+                        <ValidationMessage For="() => _registration.Metric" />
+                    </div>
+                    <div class="field">
+                        <label for="unit">Unit</label>
+                        <InputText id="unit" @bind-Value="_registration.Unit" placeholder="%" disabled="@IsEditing" />
+                    </div>
+                </div>
+                @if (IsEditing)
+                {
+                    <span class="hint" style="margin-top:-.4rem;margin-bottom:.7rem">Metric and unit are fixed once a node reports — the rolling window is built around the unit, so changing it mid-stream would mix units in the same window.</span>
+                }
+
+                <div class="field-row">
+                    <div class="field">
+                        <label for="min">Envelope min</label>
+                        <InputNumber id="min" @bind-Value="_registration.ExpectedMin" />
+                    </div>
+                    <div class="field">
+                        <label for="max">Envelope max</label>
+                        <InputNumber id="max" @bind-Value="_registration.ExpectedMax" />
+                    </div>
+                </div>
+
+                <div class="field">
+                    <label for="notes">Notes</label>
+                    <InputTextArea id="notes" @bind-Value="_registration.Notes" />
+                </div>
+
+                <div class="field">
+                    <label for="image">@(IsEditing ? "Replace device image" : "Device image")</label>
+                    <div class="dropzone compact">
+                        <InputFile id="image" OnChange="OnImageChosen" accept=".png,.jpg,.jpeg,.webp" disabled="@_busy" />
+                        @if (_pendingImage is not null)
+                        {
+                            <span>@_pendingImage.Name <span class="mono">(@FormatSize(_pendingImage.Size))</span> — uploads when you save</span>
+                        }
+                        else
+                        {
+                            <span>Optional. A photo of the node in place — .png .jpg .webp, max 25 MB</span>
+                        }
+                    </div>
+                    @if (_imageNotice is not null)
+                    {
+                        <span class="validation-message">@_imageNotice</span>
+                    }
+                </div>
+
+                <div class="btn-row">
+                    <button type="submit" disabled="@_busy">
+                        @(_busy ? (IsEditing ? "Saving…" : "Registering…") : (IsEditing ? "Save changes" : "Register node"))
+                    </button>
+                    <button type="button" class="ghost" @onclick="CancelEdit" disabled="@_busy">@(IsEditing ? "Cancel" : "Clear")</button>
+                </div>
+            </EditForm>
+        </div>
+
+        <div class="panel">
+            <div class="panel-head">
+                <div>
+                    <h2>Attach configuration &amp; logs</h2>
+                    <p>Streamed to the API as multipart, hashed with SHA-256 in the same pass.</p>
+                </div>
+            </div>
+
+            @if (_uploadNotice is not null)
+            {
+                <div class="notice @(_uploadOk ? "ok" : "bad")">@_uploadNotice</div>
+            }
+
+            <div class="field">
+                <label for="target">Target node</label>
+                <select id="target" @bind="_uploadMac">
+                    <option value="">Select a registered node…</option>
+                    @foreach (var profile in _profiles)
+                    {
+                        <option value="@profile.MacAddress">@profile.DisplayName — @profile.MacAddress</option>
+                    }
+                </select>
+            </div>
+
+            <div class="dropzone">
+                <InputFile OnChange="UploadAsync" disabled="@(string.IsNullOrEmpty(_uploadMac) || _uploading)" />
+                @if (_uploading)
+                {
+                    <span>Uploading @_uploadName…</span>
+                }
+                else
+                {
+                    <span>
+                        Drop or choose a device config, deployment photo or hardware log<br />
+                        <span style="font-size:.72rem">.json .yaml .toml .cfg .log .csv .txt .png .jpg .bin .hex — max 25 MB</span>
+                    </span>
+                }
+            </div>
+
+            @{
+                var uploadTarget = _profiles.FirstOrDefault(p => p.MacAddress == _uploadMac);
+            }
+            @if (uploadTarget is not null && uploadTarget.Attachments.Count > 0)
+            {
+                <div class="table-scroll" style="margin-top:1rem">
+                    <table>
+                        <thead><tr><th>File</th><th>Size</th><th>SHA-256</th><th></th></tr></thead>
+                        <tbody>
+                            @foreach (var attachment in uploadTarget.Attachments)
+                            {
+                                <tr>
+                                    <td><a href="@(Api.BaseAddress.TrimEnd('/') + attachment.DownloadUrl)" target="_blank">@attachment.FileName</a></td>
+                                    <td class="mono">@FormatSize(attachment.SizeBytes)</td>
+                                    <td class="mono" title="@attachment.Sha256">@attachment.Sha256[..12]…</td>
+                                    <td style="text-align:right">
+                                        <button class="danger tiny" @onclick="() => DeleteAttachmentAsync(uploadTarget.MacAddress, attachment.Id)">Remove</button>
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+    </div>
+
+    <div class="panel">
+        <div class="panel-head">
+            <div>
+                <h2>Registered nodes</h2>
+                <p>@_profiles.Count node@(_profiles.Count == 1 ? "" : "s") in the gateway registry.</p>
+            </div>
+            <button class="ghost tiny" @onclick="LoadProfilesAsync">Refresh</button>
+        </div>
+
+        <div class="table-scroll">
+            <table>
+                <thead>
+                    <tr>
+                        <th></th><th>Node</th><th>MAC</th><th>Location</th><th>Category</th>
+                        <th>Metric</th><th>Envelope</th><th>Files</th><th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var profile in _profiles)
+                    {
+                        <tr class="@(_editingMac == profile.MacAddress ? "editing" : "")">
+                            <td>
+                                @if (DeviceImage(profile) is { } image)
+                                {
+                                    <img class="thumb" src="@ImageUrl(image)" alt="@profile.DisplayName" />
+                                }
+                                else
+                                {
+                                    <span class="thumb none" title="No image"></span>
+                                }
+                            </td>
+                            <td>@profile.DisplayName</td>
+                            <td class="mono">@profile.MacAddress</td>
+                            <td>
+                                @profile.Location
+                                <br />
+                                <span class="path" title="Resolved by the recursive deployment walk">@(profile.DeploymentPath?.Replace(" -> ", " → ") ?? "—")</span>
+                            </td>
+                            <td><CategoryChip Category="profile.Category" /></td>
+                            <td class="mono">@profile.Metric</td>
+                            <td class="mono">@profile.ExpectedMin.ToString("0.##") – @profile.ExpectedMax.ToString("0.##") @profile.Unit</td>
+                            <td>@profile.Attachments.Count</td>
+                            <td style="text-align:right;white-space:nowrap">
+                                <button class="ghost tiny" @onclick="() => BeginEdit(profile)" disabled="@_busy">Edit</button>
+                                <button class="danger tiny" @onclick="() => DeregisterAsync(profile.MacAddress)" disabled="@_busy">Deregister</button>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+}
+
+@* ============================================================= DIAGNOSTICS *@
+@if (_tab == Tab.Diagnostics)
+{
+    <div class="grid cols-2">
+        <div class="panel">
+            <div class="panel-head">
+                <div>
+                    <h2>Burst uplink — jagged staging</h2>
+                    <p>Stages a variable-length burst in <span class="mono">double[][]</span>, aligns it into a
+                       <span class="mono">double[,]</span> window, then promotes it to <span class="mono">List&lt;SensorReading&gt;</span>.</p>
+                </div>
+            </div>
+
+            <div class="field">
+                <label for="burstmac">Node</label>
+                <select id="burstmac" @bind="_burstMac">
+                    <option value="">Select a node…</option>
+                    @foreach (var profile in _profiles)
+                    {
+                        <option value="@profile.MacAddress">@profile.DisplayName</option>
+                    }
+                </select>
+            </div>
+
+            <div class="field">
+                <label for="burst">Samples (comma separated)</label>
+                <input id="burst" type="text" @bind="_burstText" placeholder="48.1, 47.9, 48.4, 61.2" />
+            </div>
+
+            <div class="btn-row">
+                <button @onclick="SendBurstAsync" disabled="@(string.IsNullOrEmpty(_burstMac) || _busy)">Push burst</button>
+                <button class="ghost" @onclick="SendRandomBurstAsync" disabled="@(string.IsNullOrEmpty(_burstMac) || _busy)">Generate &amp; push</button>
+            </div>
+
+            @if (_burstNotice is not null)
+            {
+                <div class="notice @(_burstOk ? "ok" : "bad")" style="margin-top:.9rem">@_burstNotice</div>
+            }
+
+            @if (_burstResult is not null)
+            {
+                <div class="stat-row" style="margin-top:.6rem">
+                    <div class="stat"><div class="k">Jagged rows</div><div class="v small">@_burstResult.BatchesStaged</div></div>
+                    <div class="stat"><div class="k">Raw samples</div><div class="v small">@_burstResult.SamplesStaged</div></div>
+                    <div class="stat"><div class="k">Promoted</div><div class="v small">@_burstResult.ReadingsPromoted</div></div>
+                    <div class="stat"><div class="k">Window</div><div class="v small">@_burstResult.WindowRows×@_burstResult.WindowColumns</div></div>
+                    <div class="stat"><div class="k">Held in List&lt;T&gt;</div><div class="v small">@_burstResult.TotalPromoted</div></div>
+                </div>
+                @if (_burstResult.RowLengths is { Length: > 0 } lengths)
+                {
+                    @* One bar per burst in the window, drawn to its own length: the jagged rows. *@
+                    <div class="jagged" aria-label="Lengths of the staged bursts, oldest first">
+                        @foreach (var length in lengths)
+                        {
+                            <div class="jagged-row">
+                                <span class="mono">@length</span>
+                                <span class="bar" style="width:@(length * 100 / Math.Max(1, lengths.Max()))%"></span>
+                            </div>
+                        }
+                    </div>
+                }
+                <pre class="pre" style="margin-top:.7rem">column means: @string.Join(", ", _burstResult.ColumnMeans.Select(m => m.ToString("0.##")))</pre>
+            }
+        </div>
+
+        <div class="panel">
+            <div class="panel-head">
+                <div>
+                    <h2>Meter aggregation — operator overloading</h2>
+                    <p>Combines the latest reading from two nodes through the overloaded
+                       <span class="mono">+</span>, <span class="mono">-</span> and <span class="mono">&gt;</span> operators on
+                       <span class="mono">SensorReading</span>.</p>
+                </div>
+            </div>
+
+            <div class="field-row">
+                <div class="field">
+                    <label for="left">Meter 1</label>
+                    <select id="left" @bind="_leftMac">
+                        <option value="">Select…</option>
+                        @foreach (var profile in _profiles)
+                        {
+                            <option value="@profile.MacAddress">@profile.DisplayName</option>
+                        }
+                    </select>
+                </div>
+                <div class="field">
+                    <label for="right">Meter 2</label>
+                    <select id="right" @bind="_rightMac">
+                        <option value="">Select…</option>
+                        @foreach (var profile in _profiles)
+                        {
+                            <option value="@profile.MacAddress">@profile.DisplayName</option>
+                        }
+                    </select>
+                </div>
+            </div>
+
+            <button @onclick="AggregateAsync" disabled="@(string.IsNullOrEmpty(_leftMac) || string.IsNullOrEmpty(_rightMac) || _busy)">
+                Aggregate
+            </button>
+
+            @if (_aggregateError is not null)
+            {
+                <div class="notice bad" style="margin-top:.9rem">@_aggregateError</div>
+            }
+
+            @if (_aggregate is not null)
+            {
+                <div class="stat-row" style="margin-top:.9rem">
+                    <div class="stat"><div class="k">Meter 1</div><div class="v small">@_aggregate.LeftValue</div></div>
+                    <div class="stat"><div class="k">Meter 2</div><div class="v small">@_aggregate.RightValue</div></div>
+                    <div class="stat"><div class="k">Sum (+)</div><div class="v small" style="color:var(--accent)">@_aggregate.SumValue</div></div>
+                    <div class="stat"><div class="k">Delta (−)</div><div class="v small">@_aggregate.DeltaValue</div></div>
+                </div>
+                <div class="notice info" style="margin-top:.7rem">
+                    <div>@_aggregate.Explanation</div>
+                    <div style="margin-top:.3rem">
+                        <span class="mono">meter1 &gt; meter2</span> evaluated to
+                        <span class="mono" style="color:var(--accent)">@_aggregate.LeftExceedsRight.ToString().ToLowerInvariant()</span>
+                    </div>
+                    @if (_aggregate.PacketAggregate is not null)
+                    {
+                        <div style="margin-top:.3rem">
+                            <span class="mono">TelemetryPacket.Aggregate&lt;double&gt;</span>:
+                            <span class="mono">@_aggregate.PacketAggregate</span>
+                        </div>
+                    }
+                </div>
+            }
+        </div>
+    </div>
+
+    <div class="panel">
+        <div class="panel-head">
+            <div>
+                <h2>Deployment profile — recursive validation</h2>
+                <p>
+                    Every registered location string is folded into one tree, then walked recursively to check
+                    tier ordering, power budgets, duplicate siblings and orphaned identifiers.
+                </p>
+            </div>
+            <button class="ghost tiny" @onclick="ValidateTopologyAsync">Run validation</button>
+        </div>
+
+        @if (_validation is null)
+        {
+            <div class="empty">Run the validator to walk the current deployment profile.</div>
+        }
+        else
+        {
+            <div class="stat-row" style="margin-bottom:1rem">
+                <div class="stat">
+                    <div class="k">Result</div>
+                    <div class="v small" style="color:@(_validation.IsValid ? "var(--nominal)" : "var(--critical)")">
+                        @(_validation.IsValid ? "VALID" : "INVALID")
+                    </div>
+                </div>
+                <div class="stat"><div class="k">Nodes visited</div><div class="v small">@_validation.NodesVisited</div></div>
+                <div class="stat"><div class="k">Max depth</div><div class="v small">@_validation.MaxDepthReached</div></div>
+                <div class="stat"><div class="k">Devices found</div><div class="v small">@_validation.DeviceCount</div></div>
+                <div class="stat"><div class="k">Issues</div><div class="v small">@_validation.Issues.Count</div></div>
+            </div>
+
+            @foreach (var issue in _validation.Issues)
+            {
+                <div class="notice @(issue.IsFatal ? "bad" : "info")">
+                    <strong>@issue.Rule</strong> — @issue.Detail
+                    <div class="mono" style="font-size:.72rem;margin-top:.2rem">@issue.Path</div>
+                </div>
+            }
+
+            <pre class="pre">@_validation.RenderedTree</pre>
+        }
+    </div>
+}
+
+@code {
+    private static readonly TimeSpan RefreshInterval = TimeSpan.FromSeconds(3);
+
+    /// <summary>Opens a tab directly, for the dashboard's links: "registry" or "diagnostics".</summary>
+    [SupplyParameterFromQuery(Name = "tab")]
+    public string? InitialTab { get; set; }
+
+    // What the operator set up here lives in IngestionState, for the browser session, so
+    // leaving for another module and coming back resumes where they were.
+    private Tab _tab { get => State.Tab; set => State.Tab = value; }
+
+    private sealed record RecentReading(double Value, string Unit, DateTimeOffset CapturedAt);
+
+    private PulseGridDto? _grid;
+    private string? _gridError;
+    private PeriodicTimer? _timer;
+    private CancellationTokenSource? _cts;
+
+    private List<SensorProfileDto> _profiles = [];
+    private SensorRegistrationRequest _registration
+    {
+        get => State.Registration ??= NewRegistration();
+        set => State.Registration = value;
+    }
+    private string? _registerNotice;
+    private bool _registerOk;
+    private bool _busy;
+
+    // Null means the form is registering a new node; a MAC means it is editing that one.
+    private string? _editingMac { get => State.EditingMac; set => State.EditingMac = value; }
+    private IBrowserFile? _pendingImage;
+    private string? _imageNotice;
+
+    private bool IsEditing => _editingMac is not null;
+
+    private DeviceHealthSnapshot? _selected;
+    private string? _selectedMac { get => State.SelectedMac; set => State.SelectedMac = value; }
+    private string? _deploymentPath;
+    private List<RecentReading> _recent = [];
+
+    private string _uploadMac { get => State.UploadMac; set => State.UploadMac = value; }
+    private string? _uploadNotice;
+    private string _uploadName = "";
+    private bool _uploadOk;
+    private bool _uploading;
+
+    private string _burstMac { get => State.BurstMac; set => State.BurstMac = value; }
+    private string _burstText { get => State.BurstText; set => State.BurstText = value; }
+    private string? _burstNotice;
+    private bool _burstOk;
+    private BatchIngestResultDto? _burstResult { get => State.BurstResult; set => State.BurstResult = value; }
+
+    private string _leftMac { get => State.LeftMac; set => State.LeftMac = value; }
+    private string _rightMac { get => State.RightMac; set => State.RightMac = value; }
+    private AggregationResultDto? _aggregate { get => State.Aggregate; set => State.Aggregate = value; }
+    private string? _aggregateError;
+
+    private DeploymentValidationDto? _validation { get => State.Validation; set => State.Validation = value; }
+
+    private readonly Random _random = new();
+
+    protected override void OnParametersSet()
+    {
+        _tab = InitialTab?.ToLowerInvariant() switch
+        {
+            "registry" => Tab.Registry,
+            "diagnostics" => Tab.Diagnostics,
+            "grid" => Tab.Grid,
+            _ => _tab
+        };
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        _cts = new CancellationTokenSource();
+        await Task.WhenAll(RefreshGridAsync(), LoadProfilesAsync());
+
+        // Coming back with a tile still selected: reopen its detail panel.
+        if (_selectedMac is not null) await LoadSelectionAsync(_selectedMac);
+
+        _timer = new PeriodicTimer(RefreshInterval);
+        _ = PollAsync(_cts.Token);
+    }
+
+    private async Task PollAsync(CancellationToken token)
+    {
+        try
+        {
+            while (await _timer!.WaitForNextTickAsync(token))
+            {
+                await RefreshGridAsync();
+                if (_selectedMac is not null) await LoadRecentAsync(_selectedMac);
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Page navigated away from.
+        }
+    }
+
+    private async Task RefreshGridAsync()
+    {
+        var result = await Api.GetAsync<PulseGridDto>("api/telemetry/pulse-grid", _cts?.Token ?? default);
+
+        if (result.Succeeded)
+        {
+            _grid = result.Value;
+            _gridError = null;
+
+            // Keep the detail panel pinned to the live snapshot of the selected device.
+            if (_selectedMac is not null)
+            {
+                _selected = _grid!.Devices.FirstOrDefault(d => d.MacAddress == _selectedMac);
+            }
+        }
+        else
+        {
+            _gridError = result.Error;
+        }
+    }
+
+    private async Task LoadProfilesAsync()
+    {
+        var result = await Api.GetAsync<List<SensorProfileDto>>("api/sensors", _cts?.Token ?? default);
+        if (result.Succeeded) _profiles = result.Value!;
+    }
+
+    private async Task SelectDeviceAsync(DeviceHealthSnapshot device)
+    {
+        if (_selectedMac == device.MacAddress)
+        {
+            _selectedMac = null;
+            _selected = null;
+            _deploymentPath = null;
+            _recent = [];
+            return;
+        }
+
+        _selectedMac = device.MacAddress;
+        _selected = device;
+        await LoadSelectionAsync(device.MacAddress);
+    }
+
+    private async Task LoadSelectionAsync(string mac)
+    {
+        var path = await Api.GetAsync<DeploymentPath>($"api/topology/path/{mac}");
+        _deploymentPath = path.Succeeded ? path.Value!.Path : null;
+
+        await LoadRecentAsync(mac);
+    }
+
+    private sealed record DeploymentPath(string MacAddress, string Path);
+
+    private async Task LoadRecentAsync(string mac)
+    {
+        var result = await Api.GetAsync<List<RecentReading>>($"api/telemetry/{mac}/recent?take=40", _cts?.Token ?? default);
+        if (result.Succeeded) _recent = result.Value!;
+    }
+
+    /// <summary>
+    /// One form, two modes. Creating posts the full registration; editing puts only the
+    /// fields that are allowed to change. Either way, a chosen image is uploaded after the
+    /// profile is saved, so the attachment always has a device to belong to.
+    /// </summary>
+    private async Task SubmitAsync()
+    {
+        _busy = true;
+        _registerNotice = null;
+        var wasEditing = IsEditing;
+
+        ApiResult<SensorProfileDto> result;
+
+        if (wasEditing)
+        {
+            var update = new SensorUpdateRequest
+            {
+                DisplayName = _registration.DisplayName,
+                Location = _registration.Location,
+                Category = _registration.Category,
+                ExpectedMin = _registration.ExpectedMin,
+                ExpectedMax = _registration.ExpectedMax,
+                Notes = _registration.Notes
+            };
+            result = await Api.PutAsync<SensorUpdateRequest, SensorProfileDto>($"api/sensors/{_editingMac}", update);
+        }
+        else
+        {
+            result = await Api.PostAsync<SensorRegistrationRequest, SensorProfileDto>("api/sensors", _registration);
+        }
+
+        if (!result.Succeeded)
+        {
+            _registerOk = false;
+            _registerNotice = result.Error;
+            _busy = false;
+            return;
+        }
+
+        var saved = result.Value!;
+        _registerOk = true;
+        _registerNotice = wasEditing
+            ? $"Saved changes to {saved.DisplayName}."
+            : $"Registered {saved.DisplayName} at {saved.MacAddress}.";
+
+        if (_pendingImage is not null)
+        {
+            var upload = await Api.UploadAttachmentAsync(saved.MacAddress, _pendingImage, 25L * 1024 * 1024);
+            if (upload.Succeeded)
+            {
+                _registerNotice += $" Image {upload.Value!.FileName} attached.";
+            }
+            else
+            {
+                _registerOk = false;
+                _registerNotice += $" The profile saved, but the image did not: {upload.Error}";
+            }
+        }
+
+        _editingMac = null;
+        _pendingImage = null;
+        _imageNotice = null;
+        _registration = NewRegistration();
+
+        await LoadProfilesAsync();
+        await RefreshGridAsync();
+
+        _busy = false;
+    }
+
+    private void BeginEdit(SensorProfileDto profile)
+    {
+        _editingMac = profile.MacAddress;
+        _registration = new SensorRegistrationRequest
+        {
+            MacAddress = profile.MacAddress,
+            DisplayName = profile.DisplayName,
+            Location = profile.Location,
+            Category = profile.Category,
+            Metric = profile.Metric,
+            Unit = profile.Unit,
+            ExpectedMin = profile.ExpectedMin,
+            ExpectedMax = profile.ExpectedMax,
+            Notes = profile.Notes
+        };
+        _pendingImage = null;
+        _imageNotice = null;
+        _registerNotice = null;
+    }
+
+    private void CancelEdit()
+    {
+        _editingMac = null;
+        _registration = NewRegistration();
+        _pendingImage = null;
+        _imageNotice = null;
+        _registerNotice = null;
+    }
+
+    private void OnImageChosen(InputFileChangeEventArgs args)
+    {
+        // The same extensions the gateway accepts for images, so a GIF or SVG is refused here
+        // rather than after the profile has already been saved.
+        var extension = Path.GetExtension(args.File.Name).ToLowerInvariant();
+        if (extension is not (".png" or ".jpg" or ".jpeg" or ".webp"))
+        {
+            _pendingImage = null;
+            _imageNotice = $"{args.File.Name} is not a PNG, JPEG or WebP image. Use the attachments panel for configs and logs.";
+            return;
+        }
+
+        _pendingImage = args.File;
+        _imageNotice = null;
+    }
+
+    // The device's picture is its newest image-typed attachment. It is served through the
+    // download endpoint, so what appears on screen was decrypted for this request.
+    private static AttachmentDto? DeviceImage(SensorProfileDto profile) => profile.Attachments
+        .Where(a => a.ContentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
+        .OrderByDescending(a => a.UploadedAt)
+        .FirstOrDefault();
+
+    private AttachmentDto? EditingImage =>
+        _profiles.FirstOrDefault(p => p.MacAddress == _editingMac) is { } profile ? DeviceImage(profile) : null;
+
+    private string ImageUrl(AttachmentDto attachment) => Api.BaseAddress.TrimEnd('/') + attachment.DownloadUrl;
+
+    private async Task DeregisterAsync(string mac)
+    {
+        var result = await Api.DeleteAsync($"api/sensors/{mac}");
+        if (!result.Succeeded)
+        {
+            _registerOk = false;
+            _registerNotice = result.Error;
+            return;
+        }
+
+        if (_uploadMac == mac) _uploadMac = "";
+        if (_selectedMac == mac) { _selectedMac = null; _selected = null; }
+        if (_editingMac == mac) CancelEdit();
+
+        await LoadProfilesAsync();
+        await RefreshGridAsync();
+    }
+
+    private async Task UploadAsync(InputFileChangeEventArgs args)
+    {
+        if (string.IsNullOrEmpty(_uploadMac)) return;
+
+        _uploading = true;
+        _uploadName = args.File.Name;
+        _uploadNotice = null;
+
+        var result = await Api.UploadAttachmentAsync(_uploadMac, args.File, 25L * 1024 * 1024);
+
+        _uploadOk = result.Succeeded;
+        _uploadNotice = result.Succeeded
+            ? $"Stored {result.Value!.FileName} ({FormatSize(result.Value.SizeBytes)}), SHA-256 {result.Value.Sha256[..12]}…"
+            : result.Error;
+
+        if (result.Succeeded) await LoadProfilesAsync();
+
+        _uploading = false;
+    }
+
+    private async Task DeleteAttachmentAsync(string mac, string attachmentId)
+    {
+        var result = await Api.DeleteAsync($"api/sensors/{mac}/attachments/{attachmentId}");
+        if (result.Succeeded) await LoadProfilesAsync();
+    }
+
+    private Task SendRandomBurstAsync()
+    {
+        var profile = _profiles.FirstOrDefault(p => p.MacAddress == _burstMac);
+        var mid = profile is null ? 50d : (profile.ExpectedMin + profile.ExpectedMax) / 2d;
+        var spread = profile is null ? 5d : (profile.ExpectedMax - profile.ExpectedMin) / 12d;
+
+        var count = _random.Next(3, 9);
+        var samples = Enumerable.Range(0, count)
+            .Select(_ => Math.Round(mid + (_random.NextDouble() - 0.5) * spread * 2, 2));
+
+        _burstText = string.Join(", ", samples);
+        return SendBurstAsync();
+    }
+
+    private async Task SendBurstAsync()
+    {
+        _busy = true;
+        _burstNotice = null;
+
+        var samples = _burstText
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(s => double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : double.NaN)
+            .Where(v => !double.IsNaN(v))
+            .ToArray();
+
+        if (samples.Length == 0)
+        {
+            _burstOk = false;
+            _burstNotice = "Enter at least one numeric sample, e.g. 48.1, 47.9, 48.4";
+            _busy = false;
+            return;
+        }
+
+        var request = new TelemetryBatchRequest { MacAddress = _burstMac, Samples = samples };
+        var result = await Api.PostAsync<TelemetryBatchRequest, BatchIngestResultDto>("api/telemetry/batch", request);
+
+        _burstOk = result.Succeeded;
+        _burstResult = result.Succeeded ? result.Value : null;
+        _burstNotice = result.Succeeded ? result.Value!.Explanation : result.Error;
+
+        _busy = false;
+    }
+
+    private async Task AggregateAsync()
+    {
+        _busy = true;
+        _aggregateError = null;
+
+        var result = await Api.GetAsync<AggregationResultDto>($"api/telemetry/aggregate?left={_leftMac}&right={_rightMac}");
+
+        _aggregate = result.Succeeded ? result.Value : null;
+        _aggregateError = result.Succeeded ? null : result.Error;
+
+        _busy = false;
+    }
+
+    private async Task ValidateTopologyAsync()
+    {
+        var result = await Api.GetAsync<DeploymentValidationDto>("api/topology/validate");
+        _validation = result.Succeeded ? result.Value : null;
+        if (!result.Succeeded) _gridError = result.Error;
+    }
+
+    private static SensorRegistrationRequest NewRegistration() => new()
+    {
+        Category = SensorCategory.Environmental,
+        Metric = "soil_moisture",
+        Unit = "%",
+        ExpectedMin = 35,
+        ExpectedMax = 65
+    };
+
+    private static string Colour(HealthState state) => state switch
+    {
+        HealthState.Nominal => "var(--nominal)",
+        HealthState.Drifting => "var(--drifting)",
+        HealthState.Anomalous => "var(--anomalous)",
+        HealthState.Critical => "var(--critical)",
+        _ => "var(--offline)"
+    };
+
+    private static string FormatSize(long bytes) => bytes switch
+    {
+        < 1024 => $"{bytes} B",
+        < 1024 * 1024 => $"{bytes / 1024d:0.#} KB",
+        _ => $"{bytes / (1024d * 1024d):0.#} MB"
+    };
+
+    public ValueTask DisposeAsync()
+    {
+        _cts?.Cancel();
+        _timer?.Dispose();
+        _cts?.Dispose();
+        return ValueTask.CompletedTask;
+    }
+}

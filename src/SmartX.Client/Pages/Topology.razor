@@ -1,0 +1,681 @@
+@page "/topology"
+@implements IDisposable
+@inject SmartXApiClient Api
+@inject TopologyState State
+
+<PageTitle>Network Topology · Smart-X</PageTitle>
+
+<h1>Network Topology and Mesh Routing</h1>
+<p>
+    The mesh as a graph: every ESP32 is a vertex and every wireless link an edge weighted by the power it
+    takes. Breadth-first search routes each node to the gateway, depth-first search finds what a failure cuts
+    off, and Prim's minimum spanning tree is the cheapest backbone that keeps everything connected.
+    Refreshes every @RefreshInterval.TotalSeconds.ToString("0") seconds.
+</p>
+
+@if (_error is not null)
+{
+    <div class="notice bad">@_error</div>
+}
+
+@if (_mesh is { } mesh)
+{
+    var total = mesh.Nodes.Count;
+    var backboneRatio = mesh.ActiveLinksCostMilliwatts > 0 ? mesh.Prim.TotalCostMilliwatts / mesh.ActiveLinksCostMilliwatts : 0;
+
+    <div class="stat-row">
+        <div class="stat">
+            <div class="k">Reachable</div>
+            <div class="v small" style="color:@(mesh.Down == 0 ? "var(--nominal)" : "var(--ink)")">@mesh.Reachable / @total</div>
+        </div>
+        <div class="stat">
+            <div class="k">Down</div>
+            <div class="v small" style="color:@(mesh.Down > 0 ? "var(--critical)" : "var(--nominal)")">@mesh.Down</div>
+        </div>
+        <div class="stat">
+            <div class="k">Single points of failure</div>
+            <div class="v small" style="color:@(mesh.SinglePointsOfFailure.Count > 0 ? "var(--drifting)" : "var(--nominal)")">@mesh.SinglePointsOfFailure.Count</div>
+        </div>
+        <div class="stat">
+            <div class="k">Backbone power</div>
+            <div class="v small">@mesh.Prim.TotalCostMilliwatts.ToString("0.#") mW</div>
+        </div>
+        <div class="stat">
+            <div class="k">Every working link</div>
+            <div class="v small">@mesh.ActiveLinksCostMilliwatts.ToString("0.#") mW</div>
+        </div>
+        <div class="stat">
+            <div class="k">Prim vs Kruskal</div>
+            <div class="v small" style="color:@(mesh.TreesAgree ? "var(--nominal)" : "var(--critical)")">@(mesh.TreesAgree ? "Agree" : "Differ")</div>
+        </div>
+    </div>
+    <p class="hint">
+        The backbone keeps @mesh.Prim.Links links of @mesh.Links.Count(l => l.Active) working ones powered:
+        @((backboneRatio * 100).ToString("0"))% of the power of running them all.
+    </p>
+
+    <div class="topo-layout">
+        @* ============================================================ map *@
+        <div class="panel mesh-map">
+            <div class="panel-head">
+                <div>
+                    <h2>Mesh map</h2>
+                    <p>Site plan in metres; nodes within @mesh.RadioRangeMetres.ToString("0") m of each other share a link. Click a node to trace its route.</p>
+                </div>
+            </div>
+
+            <svg viewBox="@ViewBox" role="img" aria-label="Map of the Smart-X mesh with @total nodes and @mesh.Links.Count links">
+                @foreach (var link in mesh.Links)
+                {
+                    var a = _byMac[link.From];
+                    var b = _byMac[link.To];
+                    <line class="link @(link.Active ? (link.InBackbone ? "backbone" : "") : "down")"
+                          x1="@F(a.X)" y1="@F(a.Y)" x2="@F(b.X)" y2="@F(b.Y)" vector-effect="non-scaling-stroke">
+                        <title>@Short(a) – @Short(b): @link.DistanceMetres.ToString("0.#") m, @link.CostMilliwatts.ToString("0.##") mW@(link.InBackbone ? " · backbone" : "")</title>
+                    </line>
+                }
+
+                @if (DrawnRoute is { Stops.Count: > 1 } drawn)
+                {
+                    <polyline class="route" points="@RoutePoints(drawn)" vector-effect="non-scaling-stroke" />
+                }
+
+                @foreach (var node in mesh.Nodes)
+                {
+                    var selected = string.Equals(node.MacAddress, State.SelectedMac, StringComparison.OrdinalIgnoreCase);
+                    <g class="node status-@node.Status cat-@(node.Category?.ToString() ?? "Gateway") @(node.IsGateway ? "gateway" : "")"
+                       @onclick="() => SelectAsync(node.MacAddress)">
+                        <title>@node.DisplayName (@node.MacAddress) · @StatusText(node)</title>
+                        @if (node.IsArticulationPoint)
+                        {
+                            <circle class="spof" cx="@F(node.X)" cy="@F(node.Y)" r="5.4" vector-effect="non-scaling-stroke" />
+                        }
+                        @if (selected)
+                        {
+                            <circle class="sel" cx="@F(node.X)" cy="@F(node.Y)" r="6.8" vector-effect="non-scaling-stroke" />
+                        }
+                        @if (node.IsGateway)
+                        {
+                            <rect class="body" x="@F(node.X - 4.5)" y="@F(node.Y - 3.4)" width="9" height="6.8" rx="1" vector-effect="non-scaling-stroke" />
+                        }
+                        else
+                        {
+                            <circle class="body" cx="@F(node.X)" cy="@F(node.Y)" r="3.2" vector-effect="non-scaling-stroke" />
+                        }
+                        <text x="@F(node.X)" y="@F(_labelAbove.Contains(node.MacAddress) ? node.Y - 5.5 : node.Y + 7.8)" text-anchor="middle">@Short(node)</text>
+                    </g>
+                }
+            </svg>
+
+            <div class="map-legend">
+                <span><i class="key backbone"></i> Backbone (Prim's MST)</span>
+                <span><i class="key link"></i> Other link</span>
+                <span><i class="key down"></i> Link to a down node</span>
+                <span><i class="key route"></i> Selected route</span>
+                <span><i class="key ring"></i> Single point of failure</span>
+                <span><i class="key dot failed"></i> Failed</span>
+                <span><i class="key dot offline"></i> Offline</span>
+                <span><i class="key dot cut"></i> Cut off</span>
+            </div>
+        </div>
+
+        <div class="topo-side">
+            @* ============================================================ route trace *@
+            <div class="panel">
+                <div class="panel-head">
+                    <div>
+                        <h2>Route by MAC</h2>
+                        <p>How a node's readings reach the gateway.</p>
+                    </div>
+                </div>
+
+                <input list="mesh-macs" class="mono" placeholder="A4:CF:12:0B:44:01" aria-label="MAC address to trace"
+                       value="@State.SelectedMac" @onchange="OnMacEntered" />
+                <datalist id="mesh-macs">
+                    @foreach (var node in mesh.Nodes)
+                    {
+                        <option value="@node.MacAddress">@node.DisplayName</option>
+                    }
+                </datalist>
+                @if (_routeError is not null)
+                {
+                    <span class="validation-message">@_routeError</span>
+                }
+
+                @if (_route is { } route)
+                {
+                    <div class="route-head">
+                        <strong>@route.DisplayName</strong>
+                        <span class="chip @StatusChip(route.Status)">@StatusLabel(route.Status)</span>
+                        @if (route.Rerouted)
+                        {
+                            <span class="chip rerouted">Rerouted</span>
+                        }
+                    </div>
+                    <p class="route-note">@route.Note</p>
+
+                    <RouteBlock Title="Fewest hops" Algorithm="BFS" Route="route.FewestHops"
+                                Drawn="!State.ShowBackboneRoute" OnDraw="() => ShowRoute(false)" />
+                    <RouteBlock Title="Backbone" Algorithm="Prim's MST" Route="route.Backbone"
+                                Drawn="State.ShowBackboneRoute" OnDraw="() => ShowRoute(true)" />
+                    @if (route.Rerouted && route.Usual is { } usual)
+                    {
+                        <p class="hint">
+                            Usually @usual.Hops hops and @usual.CostMilliwatts.ToString("0.##") mW:
+                            @string.Join(" → ", usual.Stops.Select(s => s.DisplayName)).
+                        </p>
+                    }
+                }
+            </div>
+
+            @* ============================================================ failures *@
+            <div class="panel">
+                <div class="panel-head">
+                    <div>
+                        <h2>Simulate failures</h2>
+                        <p>Mark nodes as failed to see what the mesh can still do. Only your view changes.</p>
+                    </div>
+                    @if (State.Failed.Count > 0)
+                    {
+                        <button class="ghost tiny" @onclick="ResetFailuresAsync">Reset</button>
+                    }
+                </div>
+                <div class="fail-chips">
+                    @foreach (var node in mesh.Nodes.OrderBy(n => n.IsGateway).ThenBy(n => n.DisplayName))
+                    {
+                        <button class="ghost tiny fail-chip @(State.IsFailed(node.MacAddress) ? "on" : "")"
+                                aria-pressed="@(State.IsFailed(node.MacAddress) ? "true" : "false")"
+                                title="@node.MacAddress"
+                                @onclick="() => ToggleFailureAsync(node.MacAddress)">
+                            @Short(node)
+                        </button>
+                    }
+                </div>
+
+                @if (mesh.Nodes.Any(n => n.Status != MeshNodeStatus.Online))
+                {
+                    <h3>Down</h3>
+                    <ul class="down-list">
+                        @foreach (var node in mesh.Nodes.Where(n => n.Status != MeshNodeStatus.Online).OrderBy(n => n.Status).ThenBy(n => n.DisplayName))
+                        {
+                            <li>
+                                <span class="chip @StatusChip(node.Status)">@StatusLabel(node.Status)</span>
+                                @node.DisplayName
+                                @if (node.Island is { } island)
+                                {
+                                    <span class="hint inline">· island @island</span>
+                                }
+                            </li>
+                        }
+                    </ul>
+                }
+                @if (mesh.SinglePointsOfFailure.Count > 0)
+                {
+                    <p class="hint">
+                        Single points of failure (DFS, Tarjan):
+                        @string.Join(", ", mesh.SinglePointsOfFailure.Select(m => _byMac[m].DisplayName)).
+                        Losing one cuts other nodes off.
+                    </p>
+                }
+            </div>
+
+            @* ============================================================ algorithm cost *@
+            <div class="panel">
+                <h2>What the algorithms did</h2>
+                <div class="table-scroll">
+                    <table class="algo-table">
+                        <thead><tr><th>Algorithm</th><th>Result</th><th>Work</th><th>Time</th></tr></thead>
+                        <tbody>
+                            <tr>
+                                <td>BFS from the gateway</td>
+                                <td>@mesh.Reachable reached</td>
+                                <td class="mono">@mesh.BfsEdgesExamined links</td>
+                                <td class="mono">@mesh.BfsMicroseconds.ToString("0.#") µs</td>
+                            </tr>
+                            @foreach (var tree in new[] { mesh.Prim, mesh.Kruskal })
+                            {
+                                <tr>
+                                    <td>@tree.Algorithm MST</td>
+                                    <td>@tree.Links links, @tree.TotalCostMilliwatts.ToString("0.##") mW@(tree.Trees > 1 ? $", {tree.Trees} trees" : "")</td>
+                                    <td class="mono">@tree.EdgesConsidered links</td>
+                                    <td class="mono">@tree.Microseconds.ToString("0.#") µs</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                <p class="hint">
+                    Prim grows the tree from the gateway with a min-heap; Kruskal sorts every link and joins
+                    groups with union-find. Two different methods reaching the same total is the check.
+                </p>
+            </div>
+        </div>
+    </div>
+
+    @* ============================================================ history log *@
+    <div class="panel history-log">
+        <div class="panel-head">
+            <div>
+                <h2>Historical telemetry log@(SelectedNode is { IsGateway: false } n ? $" · {n.DisplayName}" : "")</h2>
+                <p>Readings in a time window, found by a range query on the node's AVL tree. Times are SAST (UTC+2).</p>
+            </div>
+        </div>
+
+        @if (SelectedNode is not { IsGateway: false })
+        {
+            <div class="empty">The gateway has no sensor of its own. Select a node on the map to read its history.</div>
+        }
+        else
+        {
+            <div class="history-controls">
+                <label>
+                    From
+                    <input type="datetime-local" step="1" @bind="State.HistoryFrom" @bind:after="WindowChangedAsync" />
+                </label>
+                <label>
+                    To
+                    <input type="datetime-local" step="1" @bind="State.HistoryTo" @bind:after="WindowChangedAsync" />
+                </label>
+                <div class="btn-row">
+                    @foreach (var (label, length) in Presets)
+                    {
+                        <button class="ghost tiny" @onclick="() => SetWindowAsync(length)">Last @label</button>
+                    }
+                </div>
+            </div>
+            @if (_historyError is not null)
+            {
+                <div class="notice bad">@_historyError</div>
+            }
+
+            @if (_history is { } history)
+            {
+                @if (history.HistoryNote is { } note)
+                {
+                    <div class="notice info">@note</div>
+                }
+
+                <div class="history-summary">
+                    <div><span class="k">Readings</span><b>@history.Total.ToString("N0")</b></div>
+                    <div><span class="k">Min / average / max</span>
+                        <b>@(history.Total == 0 ? "—" : $"{V(history.Min)} / {V(history.Average)} / {V(history.Max)} {history.Unit}")</b></div>
+                    <div class="tree"><span class="k">AVL tree</span>
+                        <b>@history.Tree.NodesVisited.ToString("N0") of @history.Tree.NodeCount.ToString("N0") nodes · @history.Tree.Microseconds.ToString("0.#") µs</b>
+                        <span class="hint inline">height @history.Tree.Height</span></div>
+                    <div><span class="k">Linear scan</span>
+                        <b>@history.Scan.ItemsChecked.ToString("N0") checked · @history.Scan.Microseconds.ToString("0.#") µs</b></div>
+                </div>
+                <p class="hint">@Comparison(history)</p>
+
+                @if (history.Points.Count > 0)
+                {
+                    <TimelineChart Timeline="PageTimeline(history)" />
+
+                    <div class="pager">
+                        <span class="hint inline">
+                            Readings @((history.Offset + 1).ToString("N0"))–@((history.Offset + history.Points.Count).ToString("N0")) of @history.Total.ToString("N0"), oldest first
+                        </span>
+                        <span class="btn-row">
+                            <button class="ghost tiny" disabled="@(State.HistoryPage == 0)" @onclick="() => PageAsync(-1)">&larr; Earlier</button>
+                            <button class="ghost tiny" disabled="@(history.Offset + history.Points.Count >= history.Total)" @onclick="() => PageAsync(1)">Later &rarr;</button>
+                        </span>
+                    </div>
+
+                    <div class="table-scroll history-table">
+                        <table>
+                            <thead><tr><th>Time (SAST)</th><th>Value</th><th>Envelope</th></tr></thead>
+                            <tbody>
+                                @foreach (var point in history.Points)
+                                {
+                                    var inside = point.Value >= history.ExpectedMin && point.Value <= history.ExpectedMax;
+                                    <tr>
+                                        <td class="mono">@point.At.ToString("yyyy-MM-dd HH:mm:ss")</td>
+                                        <td class="mono">@point.Value.ToString("0.##") @history.Unit</td>
+                                        <td>@if (inside) { <span class="hint inline">inside</span> } else { <span class="chip fault">outside</span> }</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+                else
+                {
+                    <div class="empty">No readings in this window. Try a wider one, or one that ends now.</div>
+                }
+            }
+        }
+    </div>
+}
+else if (_error is null)
+{
+    <div class="empty">Loading the mesh…</div>
+}
+
+@code {
+    private static readonly TimeSpan RefreshInterval = TimeSpan.FromSeconds(10);
+    private const int HistoryPageSize = 250;
+    private static readonly TimeSpan OperatorOffset = TimeSpan.FromHours(2);
+
+    private static readonly (string Label, TimeSpan Length)[] Presets =
+    [
+        ("5 min", TimeSpan.FromMinutes(5)),
+        ("1 h", TimeSpan.FromHours(1)),
+        ("2 h", TimeSpan.FromHours(2)),
+        ("24 h", TimeSpan.FromHours(24)),
+    ];
+
+    private MeshTopologyDto? _mesh;
+    private Dictionary<string, MeshNodeDto> _byMac = new(StringComparer.OrdinalIgnoreCase);
+    private HashSet<string> _labelAbove = new(StringComparer.OrdinalIgnoreCase);
+    private MeshRouteReportDto? _route;
+    private HistoryQueryDto? _history;
+
+    private string? _error;
+    private string? _routeError;
+    private string? _historyError;
+
+    // Each request takes a number; a response that comes back after a newer request was sent is
+    // dropped, so clicking quickly through failures never shows an older answer last.
+    private int _meshVersion;
+    private int _historyVersion;
+
+    private PeriodicTimer? _timer;
+    private CancellationTokenSource? _cts;
+
+    private MeshNodeDto? SelectedNode =>
+        State.SelectedMac is { } mac && _byMac.TryGetValue(mac, out var node) ? node : null;
+
+    private MeshRouteDto? DrawnRoute => State.ShowBackboneRoute ? _route?.Backbone : _route?.FewestHops;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _cts = new CancellationTokenSource();
+
+        if (State.HistoryTo is null) SetWindow(TimeSpan.FromHours(2));
+
+        await RefreshAsync();
+        await LoadHistoryAsync();
+
+        _timer = new PeriodicTimer(RefreshInterval);
+        _ = PollAsync(_cts.Token);
+    }
+
+    private async Task PollAsync(CancellationToken token)
+    {
+        try
+        {
+            while (await _timer!.WaitForNextTickAsync(token))
+            {
+                await RefreshAsync();
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Navigated away.
+        }
+    }
+
+    // ------------------------------------------------------------ mesh and route
+
+    private async Task RefreshAsync()
+    {
+        var version = ++_meshVersion;
+        var token = _cts?.Token ?? default;
+
+        var result = await Api.GetAsync<MeshTopologyDto>($"api/topology{State.FailedQuery()}", token);
+        if (version != _meshVersion) return;
+
+        if (!result.Succeeded)
+        {
+            _error = result.Error;
+            return;
+        }
+
+        _error = null;
+        _mesh = result.Value!;
+        _byMac = _mesh.Nodes.ToDictionary(n => n.MacAddress, StringComparer.OrdinalIgnoreCase);
+        _labelAbove = PlaceLabels(_mesh.Nodes);
+
+        // A failure the operator set on a node that has since been deregistered is dropped.
+        foreach (var gone in State.Failed.Where(m => !_byMac.ContainsKey(m)).ToList()) State.ToggleFailed(gone);
+
+        // Start on the node furthest from the gateway: the most interesting route to look at.
+        if (SelectedNode is null)
+        {
+            State.SelectedMac = _mesh.Nodes
+                .Where(n => !n.IsGateway)
+                .OrderByDescending(n => n.Hops ?? -1)
+                .ThenBy(n => n.DisplayName)
+                .FirstOrDefault()?.MacAddress;
+        }
+
+        await LoadRouteAsync(version);
+    }
+
+    private async Task LoadRouteAsync(int version)
+    {
+        if (State.SelectedMac is not { } mac)
+        {
+            _route = null;
+            return;
+        }
+
+        var result = await Api.GetAsync<MeshRouteReportDto>($"api/topology/{mac}/route{State.FailedQuery()}", _cts?.Token ?? default);
+        if (version != _meshVersion) return;
+
+        _route = result.Succeeded ? result.Value : null;
+        _routeError = result.Succeeded ? null : result.Error;
+    }
+
+    private async Task SelectAsync(string mac)
+    {
+        if (string.Equals(mac, State.SelectedMac, StringComparison.OrdinalIgnoreCase)) return;
+
+        State.SelectedMac = mac;
+        State.HistoryPage = 0;
+        _routeError = null;
+        await Task.WhenAll(LoadRouteAsync(_meshVersion), LoadHistoryAsync());
+    }
+
+    private async Task OnMacEntered(ChangeEventArgs args)
+    {
+        var text = (args.Value?.ToString() ?? "").Trim().Replace('-', ':');
+        if (text.Length == 0) return;
+
+        // Accept a MAC, or a node's name picked from the list.
+        var node = _mesh?.Nodes.FirstOrDefault(n =>
+            string.Equals(n.MacAddress, text, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(n.DisplayName, text, StringComparison.OrdinalIgnoreCase));
+
+        if (node is null)
+        {
+            _routeError = $"No node in the mesh has the MAC address {text}.";
+            return;
+        }
+
+        await SelectAsync(node.MacAddress);
+    }
+
+    private void ShowRoute(bool backbone) => State.ShowBackboneRoute = backbone;
+
+    private async Task ToggleFailureAsync(string mac)
+    {
+        State.ToggleFailed(mac);
+        await RefreshAsync();
+    }
+
+    private async Task ResetFailuresAsync()
+    {
+        State.ClearFailures();
+        await RefreshAsync();
+    }
+
+    // ------------------------------------------------------------ history
+
+    private static DateTime OperatorNow()
+    {
+        var now = DateTime.UtcNow + OperatorOffset;
+        return new DateTime(now.Year, now.Month, now.Day, now.Hour, now.Minute, now.Second, DateTimeKind.Unspecified);
+    }
+
+    private void SetWindow(TimeSpan length)
+    {
+        State.HistoryTo = OperatorNow();
+        State.HistoryFrom = State.HistoryTo - length;
+        State.HistoryPage = 0;
+    }
+
+    private async Task SetWindowAsync(TimeSpan length)
+    {
+        SetWindow(length);
+        await LoadHistoryAsync();
+    }
+
+    private async Task WindowChangedAsync()
+    {
+        State.HistoryPage = 0;
+        await LoadHistoryAsync();
+    }
+
+    private async Task PageAsync(int step)
+    {
+        State.HistoryPage = Math.Max(0, State.HistoryPage + step);
+        await LoadHistoryAsync();
+    }
+
+    private async Task LoadHistoryAsync()
+    {
+        var version = ++_historyVersion;
+        if (SelectedNode is not { IsGateway: false } node || State.HistoryFrom is not { } from || State.HistoryTo is not { } to)
+        {
+            _history = null;
+            return;
+        }
+
+        if (from > to)
+        {
+            _historyError = "The start of the window must be before its end.";
+            return;
+        }
+
+        var url = $"api/topology/{node.MacAddress}/history?from={Stamp(from)}&to={Stamp(to)}" +
+                  $"&offset={State.HistoryPage * HistoryPageSize}&limit={HistoryPageSize}";
+        var result = await Api.GetAsync<HistoryQueryDto>(url, _cts?.Token ?? default);
+        if (version != _historyVersion) return;
+
+        _history = result.Succeeded ? result.Value : null;
+        _historyError = result.Succeeded ? null : result.Error;
+    }
+
+    private static string Stamp(DateTime value) => value.ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture);
+
+    /// <summary>The current page as a timeline, so the Part 2 chart can draw it.</summary>
+    private static TimelineDto PageTimeline(HistoryQueryDto history) => new(
+        history.MacAddress, history.DisplayName, history.Unit, history.ExpectedMin, history.ExpectedMax,
+        history.Points[0].At, history.Points[^1].At, history.StoredPoints, history.Points);
+
+    private static string Comparison(HistoryQueryDto h)
+    {
+        if (h.Tree.Microseconds <= 0 || h.Scan.Microseconds <= 0) return "";
+
+        var ratio = h.Scan.Microseconds / h.Tree.Microseconds;
+        var share = $"the window holds {h.Total:N0} readings ({(double)h.Total / Math.Max(1, h.StoredPoints):P0} of those stored)";
+        const string narrower = "The tree pulls ahead as the window narrows; try the 5-minute window.";
+
+        if (ratio >= 1.2)
+            return $"The tree answered {ratio:0.#}× faster: it walked only the branches that overlap the window, where the scan compared every stored reading.";
+        if (ratio > 0.8)
+            return $"Close to the scan here: {share}, and collecting each one by walking the tree costs about as much as reading it from a flat array. {narrower}";
+        return $"The scan was {1 / ratio:0.#}× faster here: {share}, and collecting that many by walking a tree costs more than reading them " +
+               $"from a flat array, which sits in one block of memory. {narrower}";
+    }
+
+    // ------------------------------------------------------------ drawing
+
+    private string ViewBox
+    {
+        get
+        {
+            if (_mesh is null || _mesh.Nodes.Count == 0) return "0 0 100 100";
+            // Wider at the sides than top and bottom: a label is wider than it is tall, and on a
+            // phone the labels are drawn larger relative to the map.
+            const double padX = 20, padY = 12;
+            var minX = _mesh.Nodes.Min(n => n.X) - padX;
+            var minY = _mesh.Nodes.Min(n => n.Y) - padY;
+            var width = _mesh.Nodes.Max(n => n.X) + padX - minX;
+            var height = _mesh.Nodes.Max(n => n.Y) + padY + 4 - minY; // Room for the bottom labels.
+            return $"{F(minX)} {F(minY)} {F(width)} {F(height)}";
+        }
+    }
+
+    /// <summary>
+    /// Labels go under their node, unless that would overlap the label of a node just to the left,
+    /// in which case they go above it. Left to right, so each choice only looks at settled ones.
+    /// </summary>
+    private static HashSet<string> PlaceLabels(IReadOnlyList<MeshNodeDto> nodes)
+    {
+        var above = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var settled = new List<(MeshNodeDto Node, bool Above)>();
+
+        foreach (var node in nodes.OrderBy(n => n.X).ThenBy(n => n.Y))
+        {
+            var width = Short(node).Length * 1.9; // Roughly, at the map's label size.
+            bool Clashes(bool up) => settled.Any(s =>
+                s.Above == up &&
+                Math.Abs(s.Node.Y - node.Y) < 9 &&
+                Math.Abs(s.Node.X - node.X) < (width + Short(s.Node).Length * 1.9) / 2 + 1);
+
+            var up = Clashes(false) && !Clashes(true);
+            if (up) above.Add(node.MacAddress);
+            settled.Add((node, up));
+        }
+
+        return above;
+    }
+
+    private string RoutePoints(MeshRouteDto route) =>
+        string.Join(" ", route.Stops.Where(s => _byMac.ContainsKey(s.MacAddress))
+            .Select(s => $"{F(_byMac[s.MacAddress].X)},{F(_byMac[s.MacAddress].Y)}"));
+
+    private static string F(double value) => value.ToString("0.##", CultureInfo.InvariantCulture);
+
+    private static string V(double? value) => value?.ToString("0.##", CultureInfo.InvariantCulture) ?? "—";
+
+    /// <summary>A label short enough to sit under a node: "Pump A Draw" becomes "Pump A".</summary>
+    private static string Short(MeshNodeDto node)
+    {
+        if (node.IsGateway) return "Gateway";
+        var words = node.DisplayName.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return words.Length > 2 ? string.Join(' ', words.Take(2)) : node.DisplayName;
+    }
+
+    private static string StatusText(MeshNodeDto node) => node.Status switch
+    {
+        MeshNodeStatus.Online when node.IsGateway => "gateway",
+        MeshNodeStatus.Online => $"{node.Hops} hop{(node.Hops == 1 ? "" : "s")} to the gateway",
+        _ => StatusLabel(node.Status).ToLowerInvariant()
+    };
+
+    private static string StatusLabel(MeshNodeStatus status) => status switch
+    {
+        MeshNodeStatus.Online => "Online",
+        MeshNodeStatus.Failed => "Failed",
+        MeshNodeStatus.Offline => "Offline",
+        _ => "Cut off"
+    };
+
+    private static string StatusChip(MeshNodeStatus status) => status switch
+    {
+        MeshNodeStatus.Online => "good",
+        MeshNodeStatus.Offline => "offline",
+        _ => "fault"
+    };
+
+    public void Dispose()
+    {
+        _cts?.Cancel();
+        _timer?.Dispose();
+        _cts?.Dispose();
+    }
+}

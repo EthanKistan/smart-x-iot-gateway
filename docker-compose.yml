@@ -1,0 +1,39 @@
+services:
+  api:
+    build:
+      context: .
+      dockerfile: src/SmartX.Api/Dockerfile
+    container_name: smartx-api
+    ports:
+      - "5180:8080"
+    environment:
+      # The browser, not the client container, calls the API, so the allowed origin is
+      # the address the user types — not an internal Compose hostname.
+      - AllowedClientOrigins__0=http://localhost:8080
+      - AllowedClientOrigins__1=http://localhost:5080
+    volumes:
+      # The whole of App_Data: the SQLite database, the attachment master key and the
+      # encrypted attachments. They only make sense together — keeping the files without the
+      # key would leave every attachment undecryptable after a rebuild.
+      - gateway-data:/app/App_Data
+    healthcheck:
+      # The runtime image has no curl or wget, so the API probes itself.
+      test: ["CMD", "dotnet", "SmartX.Api.dll", "--healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  client:
+    build:
+      context: .
+      dockerfile: src/SmartX.Client/Dockerfile
+    container_name: smartx-client
+    ports:
+      - "8080:8080"
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  gateway-data:

@@ -1,0 +1,696 @@
+@page "/command-stream"
+@implements IAsyncDisposable
+@inject SmartXApiClient Api
+@inject OperatorSession Session
+@inject CommandStreamState State
+
+<PageTitle>Command Stream · Smart-X</PageTitle>
+
+<h1>Real-Time Command Stream</h1>
+<p>
+    Every packet the mesh sends, as it is queued and processed; manual overrides for valves, pumps and
+    relays with undo; and suggestions learnt from what operators do when nodes alert. Refreshes every
+    @RefreshInterval.TotalSeconds.ToString("0") seconds.
+</p>
+
+@if (_notice is not null)
+{
+    <div class="notice @(_noticeOk ? "ok" : "bad")">@_notice</div>
+}
+@if (_error is not null)
+{
+    <div class="notice bad">@_error</div>
+}
+
+@if (!Session.IsSignedIn)
+{
+    <SignInCard Heading="Sign in to send commands" />
+}
+
+@* ============================================================ pipeline *@
+<div class="grid cols-2">
+    <div class="panel">
+        <div class="panel-head">
+            <div>
+                <h2>Ingestion pipeline</h2>
+                <p>Ordinary packets wait in a FIFO <span class="mono">Queue&lt;T&gt;</span>. Anything outside its envelope goes into a
+                   <span class="mono">PriorityQueue</span> and is processed first.</p>
+            </div>
+        </div>
+
+        @if (_overview is { Pipeline: var p })
+        {
+            <div class="lanes">
+                <div class="lane">
+                    <span class="lane-name">Standard · FIFO</span>
+                    <span class="lane-stat"><b>@p.StandardDepth</b> queued</span>
+                    <span class="lane-stat"><b>@p.StandardProcessed.ToString("N0")</b> processed</span>
+                    <span class="lane-stat"><b>@p.StandardAvgWaitMs.ToString("0.###")</b> ms avg wait</span>
+                </div>
+                <div class="lane priority">
+                    <span class="lane-name">Priority · critical</span>
+                    <span class="lane-stat"><b>@p.PriorityDepth</b> queued</span>
+                    <span class="lane-stat"><b>@p.PriorityProcessed.ToString("N0")</b> processed</span>
+                    <span class="lane-stat"><b>@p.PriorityAvgWaitMs.ToString("0.###")</b> ms avg wait</span>
+                </div>
+            </div>
+            <p class="hint">Peak backlog @p.PeakStandardDepth · @p.Rejected refused when full</p>
+        }
+
+        <h3 style="margin-top:.9rem">Simulate a high-priority alert</h3>
+        <p class="hint">Queues 300 routine packets and then one critical reading in the same instant, to show the critical one jump the line.</p>
+        <div class="btn-row">
+            <select @bind="State.SimulateMac" aria-label="Device for the simulated alert">
+                <option value="">Choose a node…</option>
+                @foreach (var device in _allDevices.Where(d => d.Category != SensorCategory.Actuator))
+                {
+                    <option value="@device.MacAddress">@device.DisplayName</option>
+                }
+            </select>
+            <button disabled="@(_busy || string.IsNullOrEmpty(State.SimulateMac))" @onclick="SimulateAsync">Simulate</button>
+        </div>
+        @if (_simulation is not null)
+        {
+            <div class="notice info" style="margin-top:.6rem">
+                <strong>@_simulation.DisplayName</strong> read <span class="mono">@_simulation.CriticalValue</span>.
+                @_simulation.Message
+            </div>
+        }
+    </div>
+
+    <div class="panel">
+        <div class="panel-head">
+            <div>
+                <h2>Live packet stream</h2>
+                <p>The most recent packets out of the pipeline, newest first.</p>
+            </div>
+        </div>
+        @if (_overview is null || _overview.Pipeline.Recent.Count == 0)
+        {
+            <div class="empty">Waiting for packets…</div>
+        }
+        else
+        {
+            <div class="table-scroll packet-list">
+                <table>
+                    <thead><tr><th>#</th><th>Lane</th><th>Node</th><th>Value</th><th>Wait</th></tr></thead>
+                    <tbody>
+                        @foreach (var packet in _overview.Pipeline.Recent.Take(12))
+                        {
+                            <tr>
+                                <td class="mono">@packet.Sequence</td>
+                                <td><span class="lane-pill @(packet.Lane == PipelineLane.Priority ? "priority" : "")">@packet.Lane</span></td>
+                                <td style="--state:@Colour(packet.State)"><span class="swatch inline"></span> @packet.DisplayName</td>
+                                <td class="mono">@packet.Value</td>
+                                <td class="mono">@packet.WaitMs.ToString("0.###") ms</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </div>
+</div>
+
+@* ============================================================ devices *@
+<div class="panel">
+    <div class="panel-head">
+        <div>
+            <h2>Devices</h2>
+            <p>Find a device by name, MAC, location or metric, or filter by what it is and how it is doing.</p>
+        </div>
+        <span class="chip">@(_devices?.Total ?? 0) shown</span>
+    </div>
+
+    <div class="field-row filters">
+        <div class="field">
+            <label for="device-search">Search</label>
+            <input id="device-search" type="text" value="@State.Query" @oninput="OnQueryInput"
+                   placeholder="e.g. pump, Zone 2, A4:CF:12" autocomplete="off" />
+        </div>
+        <div class="field">
+            <label for="device-category">Category</label>
+            <select id="device-category" value="@(State.Category?.ToString() ?? "")" @onchange="OnCategoryChanged">
+                <option value="">All categories</option>
+                @foreach (var category in Enum.GetValues<SensorCategory>())
+                {
+                    <option value="@category">@category</option>
+                }
+            </select>
+        </div>
+        <div class="field">
+            <label for="device-state">Alert state</label>
+            <select id="device-state" value="@State.StateFilter" @onchange="OnStateChanged">
+                <option value="all">Any state</option>
+                <option value="alerting">Alerting now</option>
+                @foreach (var health in Enum.GetValues<HealthState>())
+                {
+                    <option value="@health">@health</option>
+                }
+            </select>
+        </div>
+    </div>
+
+    @if (_devices is null)
+    {
+        <div class="empty">Loading…</div>
+    }
+    else if (_devices.Devices.Count == 0)
+    {
+        <div class="empty">No device matches. Clear the search or widen the filters.</div>
+    }
+    else
+    {
+        <div class="table-scroll">
+            <table class="devices">
+                <thead><tr><th>Node</th><th>Category</th><th>Latest</th><th>Trend</th><th>Condition</th><th>Control</th></tr></thead>
+                <tbody>
+                    @foreach (var device in _devices.Devices)
+                    {
+                        <tr class="@(State.SelectedMac == device.MacAddress ? "editing" : "")" style="--state:@Colour(device.State)">
+                            <td>
+                                <button class="link" @onclick="() => SelectAsync(device.MacAddress)">
+                                    <span class="swatch inline"></span> <strong>@device.DisplayName</strong>
+                                </button>
+                                <div class="mono dim">@device.MacAddress</div>
+                            </td>
+                            <td><CategoryChip Category="device.Category" /></td>
+                            <td class="mono">@FormatValue(device)</td>
+                            <td style="min-width:110px"><Sparkline Values="device.Sparkline" Stroke="@Colour(device.State)" AriaLabel="@($"Recent readings for {device.DisplayName}")" /></td>
+                            <td>
+                                <span class="tile-state">@device.State.ToString().ToUpperInvariant()</span>
+                                <div class="dim small">@device.Headline</div>
+                            </td>
+                            <td>
+                                @if (device.Commandable)
+                                {
+                                    <button class="tiny @(device.IsOn == true ? "" : "ghost")" disabled="@(_busy || !Session.IsSignedIn)"
+                                            @onclick="() => CommandAsync(CommandAction.Toggle, device.MacAddress)">
+                                        @(device.IsOn == true ? OnText(device) : OffText(device)) · switch
+                                    </button>
+                                }
+                                else
+                                {
+                                    <span class="dim small">Sensor</span>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</div>
+
+@if (State.SelectedMac is not null)
+{
+    <div class="panel">
+        <div class="panel-head">
+            <div>
+                <h2>Timeline — @(_timeline?.DisplayName ?? State.SelectedMac)</h2>
+                <p>
+                    Read from an <span class="mono">AvlTree</span> keyed by timestamp: a range query fetches just this
+                    window, and out-of-order readings still draw left to right. @(_timeline?.StoredPoints ?? 0) points held for this node.
+                </p>
+            </div>
+            <div class="btn-row">
+                @foreach (var minutes in new[] { 5, 15, 60 })
+                {
+                    <button class="tiny @(State.RangeMinutes == minutes ? "" : "ghost")" @onclick="() => SetRangeAsync(minutes)">@minutes min</button>
+                }
+                <button class="ghost tiny" @onclick="ClearSelection">Close</button>
+            </div>
+        </div>
+        <TimelineChart Timeline="_timeline" />
+    </div>
+}
+
+@* ============================================================ overrides *@
+<div class="grid cols-2">
+    <div class="panel">
+        <div class="panel-head">
+            <div>
+                <h2>Manual overrides</h2>
+                <p>Switch valves, pumps and lighting relays. Every command can be undone.</p>
+            </div>
+        </div>
+
+        <div class="btn-row" style="margin-bottom:.8rem">
+            <button class="danger" disabled="@(_busy || !Session.IsSignedIn)" @onclick="() => CommandAsync(CommandAction.ShutAllValves, null)">Shut all valves</button>
+            <button class="danger" disabled="@(_busy || !Session.IsSignedIn)" @onclick="() => CommandAsync(CommandAction.StopAllPower, null)">Stop all pumps &amp; relays</button>
+        </div>
+
+        @if (_overview is not null)
+        {
+            @foreach (var actuator in _overview.Actuators)
+            {
+                <div class="actuator">
+                    <span class="state-dot @(actuator.IsOn ? "on" : "")"></span>
+                    <span class="grow">
+                        <strong>@actuator.DisplayName</strong>
+                        <span class="dim small">@ActuatorState(actuator)
+                            @if (actuator.ChangedBy is not null)
+                            {
+                                <text> · by @actuator.ChangedBy</text>
+                            }
+                        </span>
+                    </span>
+                    <button class="tiny ghost" disabled="@(_busy || !Session.IsSignedIn || actuator.IsOn)" @onclick="() => CommandAsync(CommandAction.SwitchOn, actuator.MacAddress)">@actuator.OnLabel</button>
+                    <button class="tiny ghost" disabled="@(_busy || !Session.IsSignedIn || !actuator.IsOn)" @onclick="() => CommandAsync(CommandAction.SwitchOff, actuator.MacAddress)">@actuator.OffLabel</button>
+                </div>
+            }
+        }
+    </div>
+
+    <div class="panel">
+        <div class="panel-head">
+            <div>
+                <h2>Command history</h2>
+                <p>A <span class="mono">Stack&lt;T&gt;</span>: newest on top, and undo always reverts the top one.</p>
+            </div>
+            <button disabled="@(_busy || !Session.IsSignedIn || _overview is null || _overview.History.Count == 0)" @onclick="UndoAsync">
+                Undo@(_overview?.History.FirstOrDefault() is { } top ? $": {top.Description}" : "")
+            </button>
+        </div>
+
+        @if (_overview is null || _overview.History.Count == 0)
+        {
+            <div class="empty">No commands yet. Anything you switch appears here, ready to undo.</div>
+        }
+        else
+        {
+            <ol class="stack">
+                @foreach (var command in _overview.History)
+                {
+                    <li>
+                        <strong>@command.Description</strong>
+                        <span class="dim small">@command.IssuedBy · @IssueCard.Ago(command.IssuedAt) · @command.Targets.Count @(command.Targets.Count == 1 ? "device" : "devices")</span>
+                    </li>
+                }
+            </ol>
+        }
+    </div>
+</div>
+
+@* ============================================================ predictions *@
+<div class="grid cols-2">
+    <div class="panel">
+        <div class="panel-head">
+            <div>
+                <h2>Suggested actions</h2>
+                <p>Learnt from what operators searched for and switched while these nodes were alerting.</p>
+            </div>
+        </div>
+
+        @if (_overview is null || _overview.Suggestions.Count == 0)
+        {
+            <div class="empty">
+                Nothing to suggest yet. Suggestions appear once the same action has followed the same alert at least
+                @ActionPredictor.MinSupport times.
+            </div>
+        }
+        else
+        {
+            @foreach (var suggestion in _overview.Suggestions)
+            {
+                <div class="suggestion">
+                    <div class="grow">
+                        <strong>@SuggestionTitle(suggestion)</strong>
+                        <div class="dim small">@suggestion.Reason</div>
+                    </div>
+                    <span class="chip">@((suggestion.Confidence * 100).ToString("0"))%</span>
+                    @if (suggestion.Command is { } command && suggestion.TargetMac != "*")
+                    {
+                        <button class="tiny" disabled="@(_busy || !Session.IsSignedIn)" @onclick="() => CommandAsync(command, suggestion.TargetMac)">Do it</button>
+                    }
+                    else if (suggestion.Command is { } bulk)
+                    {
+                        <button class="tiny" disabled="@(_busy || !Session.IsSignedIn)" @onclick="() => CommandAsync(bulk, null)">Do it</button>
+                    }
+                    else
+                    {
+                        <button class="tiny ghost" @onclick="() => SelectAsync(suggestion.TargetMac)">View</button>
+                    }
+                </div>
+            }
+        }
+
+        @if (_overview is { RecentActions.Count: > 0 })
+        {
+            <h3 style="margin-top:.9rem">Recent searches and commands</h3>
+            <ul class="plain compact">
+                @foreach (var action in _overview.RecentActions.Take(6))
+                {
+                    <li>
+                        <span class="dim">@action.Operator</span>
+                        @(action.Kind == ObservedActionKind.Search ? $"searched \"{action.Query}\" → {action.TargetName}" : CommandText(action))
+                    </li>
+                }
+            </ul>
+        }
+    </div>
+
+    <div class="panel">
+        <div class="panel-head">
+            <div>
+                <h2>Automated insights</h2>
+                <p>Devices worth a look before anyone searches for them.</p>
+            </div>
+        </div>
+
+        @if (_overview is null || _overview.Insights.Count == 0)
+        {
+            <div class="empty">No node is trending towards its limits, repeatedly faulting or silent.</div>
+        }
+        else
+        {
+            @foreach (var insight in _overview.Insights)
+            {
+                <div class="insight kind-@insight.Kind">
+                    <div class="grow">
+                        <strong>@insight.DisplayName</strong> <span class="chip">@InsightLabel(insight.Kind)</span>
+                        <div class="small">@insight.Message</div>
+                    </div>
+                    <button class="tiny ghost" @onclick="() => SelectAsync(insight.MacAddress)">View</button>
+                </div>
+            }
+        }
+    </div>
+</div>
+
+@* ============================================================ alerts *@
+<div class="grid cols-2">
+    <div class="panel">
+        <div class="panel-head">
+            <div>
+                <h2>Active alerts</h2>
+                <p>Held in <span class="mono">HashSet&lt;string&gt;</span>s, so each outage or fault is raised once, however often it is seen.</p>
+            </div>
+            <span class="chip">@(_overview?.SuppressedDuplicates.ToString("N0") ?? "0") duplicates suppressed</span>
+        </div>
+
+        <h3>Disconnected</h3>
+        @if (_overview is null || _overview.DisconnectedNodes.Count == 0)
+        {
+            <div class="empty">Every node is reporting.</div>
+        }
+        else
+        {
+            <div class="chips">@foreach (var name in _overview.DisconnectedNodes) { <span class="chip offline">@name</span> }</div>
+        }
+
+        <h3 style="margin-top:.8rem">Faulted</h3>
+        @if (_overview is null || _overview.FaultedNodes.Count == 0)
+        {
+            <div class="empty">No node is in a fault state.</div>
+        }
+        else
+        {
+            <div class="chips">@foreach (var name in _overview.FaultedNodes) { <span class="chip fault">@name</span> }</div>
+        }
+    </div>
+
+    <div class="panel">
+        <div class="panel-head">
+            <div>
+                <h2>Alert feed</h2>
+                <p>Raised and cleared, newest first.</p>
+            </div>
+        </div>
+        @if (_overview is null || _overview.RecentAlerts.Count == 0)
+        {
+            <div class="empty">No alerts yet this run.</div>
+        }
+        else
+        {
+            <ul class="feed">
+                @foreach (var alert in _overview.RecentAlerts.Take(10))
+                {
+                    <li class="feed-@alert.Kind">
+                        <span class="mono dim">@alert.At.ToLocalTime().ToString("HH:mm:ss")</span>
+                        <strong>@alert.DisplayName</strong> @AlertVerb(alert.Kind) — <span class="dim">@alert.Message</span>
+                    </li>
+                }
+            </ul>
+        }
+    </div>
+</div>
+
+@code {
+    private static readonly TimeSpan RefreshInterval = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan SearchSettle = TimeSpan.FromMilliseconds(700);
+
+    private StreamOverviewDto? _overview;
+    private DeviceSearchResultDto? _devices;
+    private List<StreamDeviceDto> _allDevices = [];
+    private TimelineDto? _timeline;
+    private SimulateAlertResultDto? _simulation;
+
+    private string? _notice;
+    private bool _noticeOk;
+    private string? _error;
+    private bool _busy;
+
+    private PeriodicTimer? _timer;
+    private CancellationTokenSource? _cts;
+    private CancellationTokenSource? _searchSettle;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _cts = new CancellationTokenSource();
+        Session.Changed += OnSessionChanged;
+
+        // The filters come back from CommandStreamState, so returning to this page resumes
+        // exactly where the operator left it.
+        await Task.WhenAll(Session.InitialiseAsync(), RefreshAsync(), LoadAllDevicesAsync());
+
+        _timer = new PeriodicTimer(RefreshInterval);
+        _ = PollAsync(_cts.Token);
+    }
+
+    private async Task PollAsync(CancellationToken token)
+    {
+        try
+        {
+            while (await _timer!.WaitForNextTickAsync(token))
+            {
+                await RefreshAsync();
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Navigated away.
+        }
+    }
+
+    private async Task RefreshAsync()
+    {
+        var token = _cts?.Token ?? default;
+        var overview = Api.GetAsync<StreamOverviewDto>("api/stream/overview", token);
+        var devices = SearchAsync(record: false);
+        var timeline = LoadTimelineAsync();
+        await Task.WhenAll(overview, devices, timeline);
+
+        var result = await overview;
+        if (result.Succeeded)
+        {
+            _overview = result.Value;
+            _error = null;
+        }
+        else
+        {
+            _error = result.Error;
+        }
+    }
+
+    private async Task LoadAllDevicesAsync()
+    {
+        var result = await Api.GetAsync<DeviceSearchResultDto>("api/stream/devices", _cts?.Token ?? default);
+        if (result.Succeeded) _allDevices = result.Value!.Devices.OrderBy(d => d.DisplayName).ToList();
+    }
+
+    private async Task SearchAsync(bool record)
+    {
+        var url = new System.Text.StringBuilder("api/stream/devices?state=").Append(Uri.EscapeDataString(State.StateFilter));
+        if (!string.IsNullOrWhiteSpace(State.Query)) url.Append("&q=").Append(Uri.EscapeDataString(State.Query));
+        if (State.Category is { } category) url.Append("&category=").Append(category);
+        if (record && Session.Name is { } name) url.Append("&record=true&operatorName=").Append(Uri.EscapeDataString(name));
+
+        var result = await Api.GetAsync<DeviceSearchResultDto>(url.ToString(), _cts?.Token ?? default);
+        if (result.Succeeded) _devices = result.Value;
+        else _error = result.Error;
+    }
+
+    private async Task OnQueryInput(ChangeEventArgs args)
+    {
+        State.Query = args.Value?.ToString() ?? "";
+        await SearchAsync(record: false);
+
+        // Only a search the operator has stopped typing is learnt from, not every keystroke.
+        _searchSettle?.Cancel();
+        _searchSettle = new CancellationTokenSource();
+        var settle = _searchSettle.Token;
+
+        try
+        {
+            await Task.Delay(SearchSettle, settle);
+            await SearchAsync(record: true);
+            StateHasChanged();
+        }
+        catch (TaskCanceledException)
+        {
+            // Still typing.
+        }
+    }
+
+    private async Task OnCategoryChanged(ChangeEventArgs args)
+    {
+        State.Category = Enum.TryParse<SensorCategory>(args.Value?.ToString(), out var category) ? category : null;
+        await SearchAsync(record: false);
+    }
+
+    private async Task OnStateChanged(ChangeEventArgs args)
+    {
+        State.StateFilter = args.Value?.ToString() ?? "all";
+        await SearchAsync(record: false);
+    }
+
+    private async Task SelectAsync(string mac)
+    {
+        State.SelectedMac = mac;
+        await LoadTimelineAsync();
+    }
+
+    private void ClearSelection()
+    {
+        State.SelectedMac = null;
+        _timeline = null;
+    }
+
+    private async Task SetRangeAsync(int minutes)
+    {
+        State.RangeMinutes = minutes;
+        await LoadTimelineAsync();
+    }
+
+    private async Task LoadTimelineAsync()
+    {
+        if (State.SelectedMac is not { } mac) return;
+
+        var result = await Api.GetAsync<TimelineDto>($"api/stream/{mac}/timeline?minutes={State.RangeMinutes}", _cts?.Token ?? default);
+        if (result.Succeeded) _timeline = result.Value;
+    }
+
+    private async Task CommandAsync(CommandAction action, string? mac)
+    {
+        if (Session.Name is not { } name) return;
+
+        _busy = true;
+        var result = await Api.PostAsync<CommandRequest, CommandResultDto>("api/stream/commands",
+            new CommandRequest { OperatorName = name, MacAddress = mac, Action = action });
+        _busy = false;
+
+        Show(result.Succeeded, result.Succeeded ? result.Value!.Message : result.Error);
+        await RefreshAsync();
+    }
+
+    private async Task UndoAsync()
+    {
+        if (Session.Name is not { } name) return;
+
+        _busy = true;
+        var result = await Api.PostAsync<UndoRequest, CommandResultDto>("api/stream/commands/undo", new UndoRequest { OperatorName = name });
+        _busy = false;
+
+        Show(result.Succeeded, result.Succeeded ? result.Value!.Message : result.Error);
+        await RefreshAsync();
+    }
+
+    private async Task SimulateAsync()
+    {
+        _busy = true;
+        _simulation = null;
+        var result = await Api.PostAsync<SimulateAlertRequest, SimulateAlertResultDto>("api/stream/simulate-alert",
+            new SimulateAlertRequest { MacAddress = State.SimulateMac, BackgroundLoad = 300 });
+        _busy = false;
+
+        if (result.Succeeded) _simulation = result.Value;
+        else Show(false, result.Error);
+        await RefreshAsync();
+    }
+
+    private void Show(bool ok, string? message)
+    {
+        _noticeOk = ok;
+        _notice = message;
+    }
+
+    private static string FormatValue(StreamDeviceDto device) => device.Unit == "state"
+        ? (device.LatestValue > 0.5 ? "OPEN" : "SHUT")
+        : $"{device.LatestValue.ToString("0.##", CultureInfo.InvariantCulture)} {device.Unit}";
+
+    private static string ActuatorState(ActuatorDto actuator) => actuator.Category == SensorCategory.Actuator
+        ? (actuator.IsOn ? "open" : "shut")
+        : (actuator.IsOn ? "running" : "stopped");
+
+    private static string OnText(StreamDeviceDto device) => device.Category == SensorCategory.Actuator ? "Open" : "Running";
+    private static string OffText(StreamDeviceDto device) => device.Category == SensorCategory.Actuator ? "Shut" : "Stopped";
+
+    private static string SuggestionTitle(Suggestion s) => s.Command switch
+    {
+        null => $"Look at {s.TargetName}",
+        CommandAction.SwitchOn => $"Switch on {s.TargetName}",
+        CommandAction.SwitchOff => $"Switch off {s.TargetName}",
+        CommandAction.Toggle => $"Switch {s.TargetName}",
+        CommandAction.ShutAllValves => "Shut all valves",
+        CommandAction.StopAllPower => "Stop all pumps and relays",
+        _ => s.TargetName
+    } + $" — {s.TriggerName} is alerting";
+
+    private static string CommandText(ObservedAction action) => action.Command switch
+    {
+        CommandAction.SwitchOn => $"switched on {action.TargetName}",
+        CommandAction.SwitchOff => $"switched off {action.TargetName}",
+        CommandAction.Toggle => $"switched {action.TargetName}",
+        CommandAction.ShutAllValves => "shut all valves",
+        CommandAction.StopAllPower => "stopped all pumps and relays",
+        _ => action.TargetName
+    };
+
+    private static string InsightLabel(InsightKind kind) => kind switch
+    {
+        InsightKind.Forecast => "Forecast",
+        InsightKind.RepeatOffender => "Repeat faults",
+        _ => "Silent"
+    };
+
+    private static string AlertVerb(AlertKind kind) => kind switch
+    {
+        AlertKind.Disconnected => "went silent",
+        AlertKind.Reconnected => "reconnected",
+        AlertKind.Fault => "faulted",
+        _ => "recovered"
+    };
+
+    private static string Colour(HealthState state) => state switch
+    {
+        HealthState.Nominal => "var(--nominal)",
+        HealthState.Drifting => "var(--drifting)",
+        HealthState.Anomalous => "var(--anomalous)",
+        HealthState.Critical => "var(--critical)",
+        _ => "var(--offline)"
+    };
+
+    private void OnSessionChanged() => InvokeAsync(StateHasChanged);
+
+    public ValueTask DisposeAsync()
+    {
+        Session.Changed -= OnSessionChanged;
+        _searchSettle?.Cancel();
+        _cts?.Cancel();
+        _timer?.Dispose();
+        _cts?.Dispose();
+        return ValueTask.CompletedTask;
+    }
+}

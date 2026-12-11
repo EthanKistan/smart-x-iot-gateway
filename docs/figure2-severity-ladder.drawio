@@ -1,0 +1,203 @@
+<mxfile host="app.diagrams.net" agent="draw.io" type="device">
+  <diagram name="Severity ladder" id="fig2">
+    <mxGraphModel dx="1400" dy="800" grid="0" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1200" pageHeight="450" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+
+        <mxCell id="t1" value="Figure 2 &#8212; The severity ladder, and what one tile actually shows" style="text;html=1;align=left;verticalAlign=middle;fontFamily=Arial;fontSize=15;fontStyle=1;fontColor=#1F2733;" vertex="1" parent="1">
+          <mxGeometry x="30" y="18" width="700" height="26" as="geometry" />
+        </mxCell>
+
+        <mxCell id="h1" value="STATE" style="text;html=1;align=left;fontFamily=Arial;fontSize=10;fontColor=#5B6675;letterSpacing=1;" vertex="1" parent="1">
+          <mxGeometry x="30" y="62" width="120" height="16" as="geometry" />
+        </mxCell>
+        <mxCell id="h2" value="WHAT TRIPS IT" style="text;html=1;align=left;fontFamily=Arial;fontSize=10;fontColor=#5B6675;letterSpacing=1;" vertex="1" parent="1">
+          <mxGeometry x="180" y="62" width="200" height="16" as="geometry" />
+        </mxCell>
+        <mxCell id="h3" value="PULSE PERIOD" style="text;html=1;align=left;fontFamily=Arial;fontSize=10;fontColor=#5B6675;letterSpacing=1;" vertex="1" parent="1">
+          <mxGeometry x="548" y="62" width="140" height="16" as="geometry" />
+        </mxCell>
+        <mxCell id="hl" style="endArrow=none;html=1;strokeColor=#B7C0CC;strokeWidth=1;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="30" y="82" as="sourcePoint" />
+            <mxPoint x="700" y="82" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+
+        <mxCell id="s1" value="Nominal" style="rounded=1;arcSize=18;whiteSpace=wrap;html=1;fillColor=#1E8F7E;strokeColor=none;fontColor=#FFFFFF;fontFamily=Arial;fontSize=13;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="30" y="94" width="132" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="d1" value="inside the envelope, under 1.8 std. deviations" style="text;html=1;align=left;verticalAlign=middle;fontFamily=Arial;fontSize=12;fontColor=#4A5566;" vertex="1" parent="1">
+          <mxGeometry x="180" y="94" width="360" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="p1" value="static" style="text;html=1;align=left;verticalAlign=middle;fontFamily=Consolas;fontSize=12;fontColor=#4A5566;" vertex="1" parent="1">
+          <mxGeometry x="548" y="94" width="150" height="40" as="geometry" />
+        </mxCell>
+
+        <mxCell id="s2" value="Drifting" style="rounded=1;arcSize=18;whiteSpace=wrap;html=1;fillColor=#C9971A;strokeColor=none;fontColor=#FFFFFF;fontFamily=Arial;fontSize=13;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="30" y="142" width="132" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="d2" value="1.8 &#8211; 3.0 std. deviations off its own baseline" style="text;html=1;align=left;verticalAlign=middle;fontFamily=Arial;fontSize=12;fontColor=#4A5566;" vertex="1" parent="1">
+          <mxGeometry x="180" y="142" width="360" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="p2" value="1 718 ms" style="text;html=1;align=left;verticalAlign=middle;fontFamily=Consolas;fontSize=12;fontColor=#4A5566;" vertex="1" parent="1">
+          <mxGeometry x="548" y="142" width="150" height="40" as="geometry" />
+        </mxCell>
+
+        <mxCell id="s3" value="Anomalous" style="rounded=1;arcSize=18;whiteSpace=wrap;html=1;fillColor=#D4691E;strokeColor=none;fontColor=#FFFFFF;fontFamily=Arial;fontSize=13;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="30" y="190" width="132" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="d3" value="3.0 &#8211; 4.5 std. deviations &#8212; a genuine spike" style="text;html=1;align=left;verticalAlign=middle;fontFamily=Arial;fontSize=12;fontColor=#4A5566;" vertex="1" parent="1">
+          <mxGeometry x="180" y="190" width="360" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="p3" value="1 132 ms" style="text;html=1;align=left;verticalAlign=middle;fontFamily=Consolas;fontSize=12;fontColor=#4A5566;" vertex="1" parent="1">
+          <mxGeometry x="548" y="190" width="150" height="40" as="geometry" />
+        </mxCell>
+
+        <mxCell id="s4" value="Critical" style="rounded=1;arcSize=18;whiteSpace=wrap;html=1;fillColor=#C0392B;strokeColor=none;fontColor=#FFFFFF;fontFamily=Arial;fontSize=13;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="30" y="238" width="132" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="d4" value="outside the declared operating envelope" style="text;html=1;align=left;verticalAlign=middle;fontFamily=Arial;fontSize=12;fontColor=#4A5566;" vertex="1" parent="1">
+          <mxGeometry x="180" y="238" width="360" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="p4" value="450 &#8211; 840 ms" style="text;html=1;align=left;verticalAlign=middle;fontFamily=Consolas;fontSize=12;fontColor=#4A5566;" vertex="1" parent="1">
+          <mxGeometry x="548" y="238" width="150" height="40" as="geometry" />
+        </mxCell>
+
+        <mxCell id="s5" value="Offline" style="rounded=1;arcSize=18;whiteSpace=wrap;html=1;fillColor=#6B7684;strokeColor=none;fontColor=#FFFFFF;fontFamily=Arial;fontSize=13;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="30" y="286" width="132" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="d5" value="no uplink for 25 seconds &#8212; a disconnect" style="text;html=1;align=left;verticalAlign=middle;fontFamily=Arial;fontSize=12;fontColor=#4A5566;" vertex="1" parent="1">
+          <mxGeometry x="180" y="286" width="360" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="p5" value="1 425 ms" style="text;html=1;align=left;verticalAlign=middle;fontFamily=Consolas;fontSize=12;fontColor=#4A5566;" vertex="1" parent="1">
+          <mxGeometry x="548" y="286" width="150" height="40" as="geometry" />
+        </mxCell>
+
+        <mxCell id="note" value="Colour says which kind of fault; pulse rate says how urgent it is. Both are taken in across the whole grid at once, so the cost of scanning does not rise as nodes are added." style="text;html=1;align=left;verticalAlign=top;whiteSpace=wrap;fontFamily=Arial;fontSize=11;fontColor=#5B6675;" vertex="1" parent="1">
+          <mxGeometry x="30" y="344" width="668" height="44" as="geometry" />
+        </mxCell>
+
+        <mxCell id="tile" value="" style="rounded=1;arcSize=6;html=1;fillColor=#FBFCFD;strokeColor=#C0392B;strokeWidth=3;" vertex="1" parent="1">
+          <mxGeometry x="750" y="70" width="300" height="252" as="geometry" />
+        </mxCell>
+        <mxCell id="tn" value="Pump A Draw" style="text;html=1;align=left;verticalAlign=middle;fontFamily=Arial;fontSize=13;fontStyle=1;fontColor=#1F2733;" vertex="1" parent="1">
+          <mxGeometry x="768" y="86" width="160" height="22" as="geometry" />
+        </mxCell>
+        <mxCell id="tp" value="CRITICAL" style="rounded=1;arcSize=40;html=1;fillColor=none;strokeColor=#C0392B;fontColor=#C0392B;fontFamily=Arial;fontSize=10;letterSpacing=1;" vertex="1" parent="1">
+          <mxGeometry x="938" y="86" width="94" height="22" as="geometry" />
+        </mxCell>
+        <mxCell id="tv" value="1 640" style="text;html=1;align=left;verticalAlign=middle;fontFamily=Arial;fontSize=28;fontStyle=1;fontColor=#1F2733;" vertex="1" parent="1">
+          <mxGeometry x="768" y="118" width="120" height="38" as="geometry" />
+        </mxCell>
+        <mxCell id="tu" value="W" style="text;html=1;align=left;verticalAlign=bottom;fontFamily=Arial;fontSize=12;fontColor=#4A5566;" vertex="1" parent="1">
+          <mxGeometry x="872" y="118" width="30" height="34" as="geometry" />
+        </mxCell>
+
+        <mxCell id="spark" style="edgeStyle=none;html=1;rounded=0;strokeColor=#C0392B;strokeWidth=2;endArrow=none;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="768" y="206" as="sourcePoint" />
+            <mxPoint x="1030" y="182" as="targetPoint" />
+            <Array as="points">
+              <mxPoint x="790" y="200" />
+              <mxPoint x="812" y="203" />
+              <mxPoint x="834" y="196" />
+              <mxPoint x="856" y="199" />
+              <mxPoint x="878" y="192" />
+              <mxPoint x="900" y="197" />
+              <mxPoint x="922" y="176" />
+              <mxPoint x="944" y="184" />
+              <mxPoint x="966" y="156" />
+              <mxPoint x="988" y="192" />
+              <mxPoint x="1008" y="186" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="sparkdot" value="" style="ellipse;html=1;fillColor=#C0392B;strokeColor=none;" vertex="1" parent="1">
+          <mxGeometry x="1026" y="178" width="8" height="8" as="geometry" />
+        </mxCell>
+
+        <mxCell id="tdiag" value="Outside operating envelope 0 &#8211; 1400 W" style="text;html=1;align=left;verticalAlign=middle;fontFamily=Arial;fontSize=12;fontColor=#4A5566;" vertex="1" parent="1">
+          <mxGeometry x="768" y="222" width="270" height="20" as="geometry" />
+        </mxCell>
+        <mxCell id="tloc" value="Facility A / Zone 2 / Pump Room" style="text;html=1;align=left;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#8A96A6;" vertex="1" parent="1">
+          <mxGeometry x="768" y="242" width="270" height="18" as="geometry" />
+        </mxCell>
+        <mxCell id="tdiv" style="endArrow=none;html=1;strokeColor=#E2E7EE;strokeWidth=1;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="764" y="270" as="sourcePoint" />
+            <mxPoint x="1036" y="270" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="ttier" value="SILVER" style="rounded=1;arcSize=20;html=1;fillColor=none;strokeColor=#8A7320;fontColor=#8A7320;fontFamily=Arial;fontSize=9;letterSpacing=1;" vertex="1" parent="1">
+          <mxGeometry x="768" y="282" width="58" height="20" as="geometry" />
+        </mxCell>
+        <mxCell id="tbarbg" value="" style="rounded=1;arcSize=50;html=1;fillColor=#E2E7EE;strokeColor=none;" vertex="1" parent="1">
+          <mxGeometry x="838" y="289" width="140" height="6" as="geometry" />
+        </mxCell>
+        <mxCell id="tbarfg" value="" style="rounded=1;arcSize=50;html=1;fillColor=#C0392B;strokeColor=none;" vertex="1" parent="1">
+          <mxGeometry x="838" y="289" width="96" height="6" as="geometry" />
+        </mxCell>
+        <mxCell id="tstreak" value="0&#215;" style="text;html=1;align=left;verticalAlign=middle;fontFamily=Consolas;fontSize=11;fontColor=#8A96A6;" vertex="1" parent="1">
+          <mxGeometry x="990" y="282" width="40" height="20" as="geometry" />
+        </mxCell>
+
+        <mxCell id="cl1" style="endArrow=none;html=1;strokeColor=#B7C0CC;strokeWidth=1;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="1050" y="97" as="sourcePoint" />
+            <mxPoint x="1078" y="97" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="cl1t" value="state, at a glance" style="text;html=1;align=left;verticalAlign=middle;whiteSpace=wrap;fontFamily=Arial;fontSize=10;fontColor=#5B6675;" vertex="1" parent="1">
+          <mxGeometry x="1082" y="87" width="106" height="22" as="geometry" />
+        </mxCell>
+
+        <mxCell id="cl2" style="endArrow=none;html=1;strokeColor=#B7C0CC;strokeWidth=1;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="1050" y="137" as="sourcePoint" />
+            <mxPoint x="1078" y="137" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="cl2t" value="latest value" style="text;html=1;align=left;verticalAlign=middle;whiteSpace=wrap;fontFamily=Arial;fontSize=10;fontColor=#5B6675;" vertex="1" parent="1">
+          <mxGeometry x="1082" y="127" width="106" height="22" as="geometry" />
+        </mxCell>
+
+        <mxCell id="cl3" style="endArrow=none;html=1;strokeColor=#B7C0CC;strokeWidth=1;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="1050" y="188" as="sourcePoint" />
+            <mxPoint x="1078" y="188" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="cl3t" value="last 60 readings" style="text;html=1;align=left;verticalAlign=middle;whiteSpace=wrap;fontFamily=Arial;fontSize=10;fontColor=#5B6675;" vertex="1" parent="1">
+          <mxGeometry x="1082" y="178" width="106" height="22" as="geometry" />
+        </mxCell>
+
+        <mxCell id="cl4" style="endArrow=none;html=1;strokeColor=#B7C0CC;strokeWidth=1;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="1050" y="232" as="sourcePoint" />
+            <mxPoint x="1078" y="232" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="cl4t" value="why, in plain words" style="text;html=1;align=left;verticalAlign=middle;whiteSpace=wrap;fontFamily=Arial;fontSize=10;fontColor=#5B6675;" vertex="1" parent="1">
+          <mxGeometry x="1082" y="222" width="106" height="22" as="geometry" />
+        </mxCell>
+
+        <mxCell id="cl5" style="endArrow=none;html=1;strokeColor=#B7C0CC;strokeWidth=1;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="1050" y="292" as="sourcePoint" />
+            <mxPoint x="1078" y="292" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="cl5t" value="tier, integrity score, clean streak" style="text;html=1;align=left;verticalAlign=middle;whiteSpace=wrap;fontFamily=Arial;fontSize=10;fontColor=#5B6675;" vertex="1" parent="1">
+          <mxGeometry x="1082" y="278" width="106" height="34" as="geometry" />
+        </mxCell>
+
+        <mxCell id="tnote" value="The border colour and the pulse land first. Everything else on the tile is there to answer the question the pulse has already raised, which is what collapses the usual notice &#8594; drill-down &#8594; diagnose sequence." style="text;html=1;align=left;verticalAlign=top;whiteSpace=wrap;fontFamily=Arial;fontSize=11;fontColor=#5B6675;" vertex="1" parent="1">
+          <mxGeometry x="750" y="344" width="438" height="44" as="geometry" />
+        </mxCell>
+
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

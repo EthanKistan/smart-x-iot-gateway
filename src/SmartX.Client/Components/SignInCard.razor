@@ -1,0 +1,51 @@
+@* Who is on shift. One field, because the point is to get an operator recognised the next time
+   they open the console, not to authenticate them. *@
+@inject OperatorSession Session
+
+<div class="panel sign-in">
+    <div class="panel-head">
+        <div>
+            <h2>@Heading</h2>
+            <p>
+                Your name is how the gateway remembers what happened since your last shift, and keeps
+                your visit streak, points and the issues you have handled. It is stored in this
+                browser, so next time you are signed straight back in.
+            </p>
+        </div>
+    </div>
+
+    @if (_error is not null)
+    {
+        <div class="notice bad">@_error</div>
+    }
+
+    <EditForm Model="_model" OnValidSubmit="SubmitAsync" FormName="sign-in">
+        <DataAnnotationsValidator />
+        <div class="btn-row">
+            <div class="field grow">
+                <label for="operator-name">Operator name</label>
+                <InputText id="operator-name" @bind-Value="_model.Name" placeholder="e.g. Ethan" autocomplete="nickname" />
+                <ValidationMessage For="() => _model.Name" />
+            </div>
+            <button type="submit" disabled="@_busy">@(_busy ? "Starting shift…" : "Start shift")</button>
+        </div>
+    </EditForm>
+</div>
+
+@code {
+    [Parameter] public string Heading { get; set; } = "Start your shift";
+    [Parameter] public EventCallback OnSignedIn { get; set; }
+
+    private readonly OperatorVisitRequest _model = new();
+    private string? _error;
+    private bool _busy;
+
+    private async Task SubmitAsync()
+    {
+        _busy = true;
+        _error = await Session.SignInAsync(_model.Name);
+        _busy = false;
+
+        if (_error is null) await OnSignedIn.InvokeAsync();
+    }
+}

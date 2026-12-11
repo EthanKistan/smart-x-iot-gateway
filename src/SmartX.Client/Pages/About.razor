@@ -1,0 +1,180 @@
+@page "/about"
+
+<PageTitle>About · Smart-X</PageTitle>
+
+<h1>About Smart-X</h1>
+<p>
+    Smart-X is the gateway console for a distributed mesh of ESP32 microcontrollers spread across
+    two agricultural facilities. It is built for PROG7312 (Programming 3B) as a Portfolio of
+    Evidence, in three parts that each add one architectural pillar to the same system.
+</p>
+
+<div class="grid cols-2">
+    <div class="panel">
+        <h2>The problem</h2>
+        <p>
+            A mesh of a few hundred sensors produces more readings than anyone can read. The failures
+            that matter — a probe drifting out of calibration, a pump drawing too much, a relay dropping
+            off the network — are a handful of rows in thousands, and they look like noise until it is
+            too late.
+        </p>
+        <p>
+            The gateway's job is to take every reading in, check it against what that node normally
+            reports, and make the few that need a person impossible to miss.
+        </p>
+    </div>
+
+    <div class="panel">
+        <h2>Who it is for</h2>
+        <p>
+            Site technicians and engineers on shift. They are not watching one screen all day: they
+            check in at the start of a shift, react to what has gone wrong, and come back later. The
+            console is designed around that rhythm rather than around constant monitoring.
+        </p>
+    </div>
+</div>
+
+<div class="panel">
+    <div class="panel-head">
+        <div>
+            <h2>The engagement strategy</h2>
+            <p>Two loops: one that gets attention in the moment, and one that brings people back.</p>
+        </div>
+    </div>
+
+    <div class="grid cols-2">
+        <div>
+            <h3>In the moment — pre-attentive anomaly encoding</h3>
+            <p>
+                The Signal Integrity Pulse Grid carries each node's condition in colour and motion,
+                which the eye picks up without being pointed at them. Anything not nominal is ranked
+                by severity above the grid, and an anomaly stays raised for
+                @SignalIntegrityEngine.AlertHoldSeconds.ToString("0") seconds so a one-reading spike
+                is still there when someone looks.
+            </p>
+            <p>
+                Every node earns a Signal Integrity Score, a clean streak and a tier from Bronze to
+                Platinum. Damage outruns recovery, so a flaky node has to earn its rating back.
+                These scores are saved, so a node's record survives a restart.
+            </p>
+        </div>
+        <div>
+            <h3>Over time — shifts, ownership and progress</h3>
+            <ul class="plain">
+                <li><strong>While you were away.</strong> Each shift opens with what changed since the
+                    last one: anomalies per node, the fleet score then and now, and what the team
+                    raised and fixed.</li>
+                <li><strong>The issue board.</strong> Operators report problems against a node, take
+                    ownership, and record the fix. Open work is waiting on the dashboard next shift.</li>
+                <li><strong>Visit streaks.</strong> Checking in on consecutive days builds a streak.</li>
+                <li><strong>Points and ranks.</strong> Reporting (+@OperatorProgress.PointsForReport),
+                    taking ownership (+@OperatorProgress.PointsForAcknowledge) and resolving
+                    (+@OperatorProgress.PointsForResolve) move an operator from Observer to Mesh Warden.
+                    Resolving is worth the most, so closing the loop beats raising alarms.</li>
+            </ul>
+        </div>
+    </div>
+</div>
+
+<div class="panel">
+    <div class="panel-head">
+        <div>
+            <h2>How it is built</h2>
+            <p>A .NET 10 Minimal API and a Blazor WebAssembly console sharing one domain library.</p>
+        </div>
+    </div>
+    <div class="table-scroll">
+        <table>
+            <thead>
+                <tr><th>Requirement</th><th>Where it lives</th><th>What it does here</th></tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <td>Generics</td>
+                    <td class="mono">TelemetryPacket&lt;T&gt;</td>
+                    <td>Carries float, int and bool payloads in one stream with no boxing.</td>
+                </tr>
+                <tr>
+                    <td>Operator overloading</td>
+                    <td class="mono">SensorReading</td>
+                    <td>Unit-checked <code>+</code>, <code>-</code>, <code>*</code> and comparisons for meter aggregation.</td>
+                </tr>
+                <tr>
+                    <td>Jagged &amp; 2-D arrays</td>
+                    <td class="mono">TelemetryBatchBuffer</td>
+                    <td>Stages variable-length uplink bursts, then aligns them into a matrix.</td>
+                </tr>
+                <tr>
+                    <td>Collections</td>
+                    <td class="mono">TelemetryRingBuffer&lt;T&gt;, List&lt;OperatorIssue&gt;</td>
+                    <td>A custom O(1) window per node, and the list behind the issue board.</td>
+                </tr>
+                <tr>
+                    <td>Recursion</td>
+                    <td class="mono">DeploymentValidator</td>
+                    <td>Walks Facility &rarr; Zone &rarr; Sub-Zone &rarr; Node profiles with depth and cycle guards.</td>
+                </tr>
+                <tr>
+                    <td>Queues &amp; priority queues</td>
+                    <td class="mono">TelemetryPipeline</td>
+                    <td>Every packet waits in a FIFO <code>Queue&lt;T&gt;</code>; readings outside their envelope go into a
+                        <code>PriorityQueue</code> and are processed first.</td>
+                </tr>
+                <tr>
+                    <td>Stacks</td>
+                    <td class="mono">CommandHistory</td>
+                    <td>Manual override commands with their previous states; undo pops the newest.</td>
+                </tr>
+                <tr>
+                    <td>Dictionaries</td>
+                    <td class="mono">SensorRegistry, CommandCenter</td>
+                    <td>O(1) device lookup by MAC address, and commanded switch states.</td>
+                </tr>
+                <tr>
+                    <td>Balanced trees</td>
+                    <td class="mono">AvlTree, TimelineStore</td>
+                    <td>A self-balancing AVL tree per node, keyed by timestamp, so a time window is fetched in
+                        O(log n + k) without scanning the whole history.</td>
+                </tr>
+                <tr>
+                    <td>Graphs</td>
+                    <td class="mono">MeshGraph, SitePlan, MeshReport</td>
+                    <td>ESP32 nodes as vertices and wireless links as power-weighted edges, in an adjacency list.
+                        BFS finds routes and reachability, DFS finds islands and single points of failure, and
+                        Prim's minimum spanning tree (checked by Kruskal) is the power-efficient backbone.</td>
+                </tr>
+                <tr>
+                    <td>Sets</td>
+                    <td class="mono">AlertTracker</td>
+                    <td><code>HashSet&lt;T&gt;</code>s of disconnected and faulted nodes, so each outage is alerted once.</td>
+                </tr>
+                <tr>
+                    <td>Predictive engine</td>
+                    <td class="mono">ActionPredictor, TrendForecaster</td>
+                    <td>Learns what operators do while nodes alert and suggests it; projects trends to warn before a breach.</td>
+                </tr>
+                <tr>
+                    <td>Async &amp; error handling</td>
+                    <td class="mono">SmartXApiClient, Program.cs</td>
+                    <td>Every call to the gateway is awaited and every failure comes back as a message on the
+                        panel that made it, never a broken page.</td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<div class="panel">
+    <h2>Roadmap</h2>
+    <div class="table-scroll">
+        <table>
+            <thead><tr><th>Part</th><th>Pillar</th><th>Status</th></tr></thead>
+            <tbody>
+                <tr><td>Part 1</td><td>Sensor Data Ingestion and Telemetry</td><td>Live</td></tr>
+                <tr><td>Part 2</td><td>Real-Time Command Stream and History — queues, priority queues, undo stack</td><td>Live</td></tr>
+                <tr><td>Final</td><td>Network Topology and Mesh Routing — graphs, balanced trees, spanning tree</td><td>Live</td></tr>
+            </tbody>
+        </table>
+    </div>
+    <p class="hint">Ethan Kistan · PROG7312 Programming 3B · 2026</p>
+</div>

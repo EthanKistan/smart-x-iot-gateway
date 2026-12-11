@@ -1,0 +1,215 @@
+@page "/issues"
+@implements IDisposable
+@inject SmartXApiClient Api
+@inject OperatorSession Session
+
+<PageTitle>Issue Board · Smart-X</PageTitle>
+
+<h1>Issue Board</h1>
+<p>
+    Problems the people on shift have noticed — the things telemetry alone does not say. Report one
+    against a node, take ownership of it, and record what fixed it.
+</p>
+
+@if (_notice is not null)
+{
+    <div class="notice ok">@_notice</div>
+}
+@if (_error is not null)
+{
+    <div class="notice bad">@_error</div>
+}
+
+<div class="grid cols-2 issues-layout">
+    <div>
+        @if (!Session.IsSignedIn)
+        {
+            <SignInCard Heading="Sign in to report and resolve issues" OnSignedIn="StateHasChanged" />
+        }
+        else
+        {
+            <div class="panel">
+                <div class="panel-head">
+                    <div>
+                        <h2>Report an issue</h2>
+                        <p>Reporting as <strong>@Session.Name</strong> · +@OperatorProgress.PointsForReport points.</p>
+                    </div>
+                </div>
+
+                <EditForm Model="_report" OnValidSubmit="ReportAsync" FormName="report-issue">
+                    <DataAnnotationsValidator />
+
+                    <div class="field">
+                        <label for="issue-node">Node</label>
+                        <InputSelect id="issue-node" @bind-Value="_report.MacAddress">
+                            <option value="">Choose a node…</option>
+                            @foreach (var profile in _profiles)
+                            {
+                                <option value="@profile.MacAddress">@profile.DisplayName — @profile.Location</option>
+                            }
+                        </InputSelect>
+                        <ValidationMessage For="() => _report.MacAddress" />
+                    </div>
+
+                    <div class="field">
+                        <label for="issue-title">What is wrong?</label>
+                        <InputText id="issue-title" @bind-Value="_report.Title" placeholder="e.g. Moisture probe reads dry after watering" />
+                        <ValidationMessage For="() => _report.Title" />
+                    </div>
+
+                    <div class="field">
+                        <label for="issue-severity">Severity</label>
+                        <InputSelect id="issue-severity" @bind-Value="_report.Severity">
+                            @foreach (var severity in Enum.GetValues<IssueSeverity>())
+                            {
+                                <option value="@severity">@severity</option>
+                            }
+                        </InputSelect>
+                    </div>
+
+                    <div class="field">
+                        <label for="issue-details">Details <span class="dim">(optional)</span></label>
+                        <InputTextArea id="issue-details" @bind-Value="_report.Details" rows="3"
+                                       placeholder="What you saw, when, and anything you already tried." />
+                        <ValidationMessage For="() => _report.Details" />
+                    </div>
+
+                    <ValidationMessage For="() => _report.ReportedBy" />
+                    <button type="submit" disabled="@_busy">@(_busy ? "Reporting…" : "Report issue")</button>
+                </EditForm>
+            </div>
+        }
+    </div>
+
+    <div>
+        <div class="panel">
+            <div class="panel-head">
+                <div>
+                    <h2>The board</h2>
+                    <p>Open work first, worst first.</p>
+                </div>
+            </div>
+
+            <div class="tabs" style="margin-top:0">
+                @foreach (var filter in Filters)
+                {
+                    <button class="tab @(_filter == filter.Status ? "on" : "")" @onclick="() => _filter = filter.Status">
+                        @filter.Label <span class="count">@Count(filter.Status)</span>
+                    </button>
+                }
+            </div>
+
+            @if (_issues is null)
+            {
+                <div class="empty">Loading…</div>
+            }
+            else if (!Visible.Any())
+            {
+                <div class="empty">Nothing here.</div>
+            }
+            else
+            {
+                @foreach (var issue in Visible)
+                {
+                    <IssueCard @key="issue.Id" Issue="issue" OnChanged="OnIssueChangedAsync" />
+                }
+            }
+        </div>
+    </div>
+</div>
+
+@code {
+    /// <summary>Pre-selects a node, for the "Report" links on the grid and the dashboard.</summary>
+    [SupplyParameterFromQuery(Name = "mac")]
+    public string? Mac { get; set; }
+
+    private static readonly (string Label, IssueStatus? Status)[] Filters =
+    [
+        ("Open", IssueStatus.Open),
+        ("In progress", IssueStatus.Acknowledged),
+        ("Resolved", IssueStatus.Resolved),
+        ("All", null)
+    ];
+
+    private ReportIssueRequest _report = new();
+    private List<SensorProfileDto> _profiles = [];
+    private List<IssueDto>? _issues;
+    private IssueStatus? _filter = IssueStatus.Open;
+    private bool _busy;
+    private string? _error;
+    private string? _notice;
+
+    private IEnumerable<IssueDto> Visible => (_issues ?? []).Where(i => _filter is null || i.Status == _filter);
+
+    private int Count(IssueStatus? status) => (_issues ?? []).Count(i => status is null || i.Status == status);
+
+    protected override async Task OnInitializedAsync()
+    {
+        Session.Changed += OnSessionChanged;
+
+        var profilesTask = Api.GetAsync<List<SensorProfileDto>>("api/sensors");
+        var issuesTask = LoadIssuesAsync();
+        await Session.InitialiseAsync();
+
+        var profiles = await profilesTask;
+        if (profiles.Succeeded) _profiles = profiles.Value!;
+        else _error = profiles.Error;
+
+        await issuesTask;
+        ResetForm();
+    }
+
+    private async Task LoadIssuesAsync()
+    {
+        var result = await Api.GetAsync<List<IssueDto>>("api/issues");
+        if (result.Succeeded) _issues = result.Value;
+        else _error = result.Error;
+    }
+
+    private void ResetForm()
+    {
+        var preselect = _profiles.FirstOrDefault(p => string.Equals(p.MacAddress, Mac, StringComparison.OrdinalIgnoreCase));
+        // The reporter is filled in here, not on submit: the form validates the whole request
+        // before the submit handler runs, and a blank reporter would fail it silently.
+        _report = new ReportIssueRequest { MacAddress = preselect?.MacAddress ?? "", ReportedBy = Session.Name ?? "" };
+    }
+
+    private async Task ReportAsync()
+    {
+        _busy = true;
+        _error = null;
+        _notice = null;
+
+        var result = await Api.PostAsync<ReportIssueRequest, IssueActionResultDto>("api/issues", _report);
+        _busy = false;
+
+        if (!result.Succeeded)
+        {
+            _error = result.Error;
+            return;
+        }
+
+        Session.Apply(result.Value!.Operator);
+        _notice = $"Reported \"{result.Value.Issue.Title}\" on {result.Value.Issue.DeviceName} · +{result.Value.PointsAwarded} points.";
+        _filter = IssueStatus.Open;
+        Mac = null;
+        ResetForm();
+        await LoadIssuesAsync();
+    }
+
+    private async Task OnIssueChangedAsync(IssueActionResultDto result)
+    {
+        _notice = result.Issue.Status == IssueStatus.Resolved
+            ? $"Resolved \"{result.Issue.Title}\" · +{result.PointsAwarded} points."
+            : $"You own \"{result.Issue.Title}\" now · +{result.PointsAwarded} points.";
+        await LoadIssuesAsync();
+    }
+
+    private void OnSessionChanged()
+    {
+        _report.ReportedBy = Session.Name ?? "";
+        InvokeAsync(StateHasChanged);
+    }
+
+    public void Dispose() => Session.Changed -= OnSessionChanged;
+}

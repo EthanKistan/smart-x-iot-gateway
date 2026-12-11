@@ -1,0 +1,11 @@
+**/bin/
+**/obj/
+**/.vs/
+**/.vscode/
+**/.idea/
+**/App_Data/
+.git/
+.gitignore
+docs/
+*.md
+video/

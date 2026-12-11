@@ -1,0 +1,85 @@
+@* One cell of the pulse grid. The indicator blinks at a period derived from severity,
+   the state colour is reused on the label and the trend line, and the footer carries the
+   node's running reliability record. *@
+
+<button type="button"
+        class="tile cat-@Device.Category @(Device.Severity < 0.2 ? "calm" : "") @(Selected ? "selected" : "")"
+        style="--state:@StateColour; --pulse:@(Device.PulsePeriodMs)ms"
+        @onclick="OnSelect"
+        aria-pressed="@Selected"
+        aria-label="@Device.DisplayName, @Device.State, @Device.Headline">
+
+    <span class="strobe"><i></i></span>
+
+    <span class="tile-top">
+        <span class="swatch"></span>
+        <span class="tile-name">@Device.DisplayName</span>
+        <span class="tile-state">@Device.State.ToString().ToUpperInvariant()</span>
+    </span>
+
+    <span class="tile-value">
+        @FormattedValue<span class="unit">@Device.Unit</span>
+    </span>
+
+    <Sparkline Values="Device.Sparkline" Stroke="@StateColour"
+               AriaLabel="@($"Last {Device.Sparkline.Length} readings for {Device.DisplayName}")" />
+
+    <span class="cat-tag">@Device.Category.Label()</span>
+    <span class="tile-head">@Device.Headline</span>
+    @* The path the recursive walk resolved, root to leaf — not the string the operator
+       typed. Depth is how many tiers the search descended to find this node. *@
+    <span class="tile-loc path" title="Resolved by the recursive deployment walk">
+        @((Device.DeploymentPath ?? Device.Location).Replace(" -> ", " → "))
+        @if (Device.DeploymentDepth > 0)
+        {
+            <span class="depth">· depth @Device.DeploymentDepth</span>
+        }
+    </span>
+
+    @* The badge is earned on the best streak, so show that alongside the current one —
+       otherwise a node on a fresh streak looks like its tier was assigned at random. *@
+    <span class="tile-foot">
+        <span class="badge-tier tier-@Device.Tier" title="@TierReason">@Device.Tier</span>
+        <span class="score-bar" title="Signal integrity @Device.SignalIntegrityScore.ToString("0.#")/100">
+            <i style="width:@(Device.SignalIntegrityScore.ToString("0.#", CultureInfo.InvariantCulture))%"></i>
+        </span>
+        <span class="streak" title="Current clean streak, and this node's best">
+            @Device.CleanStreak <span class="dim">now</span> · @Device.BestStreak <span class="dim">best</span>
+        </span>
+    </span>
+</button>
+
+@code {
+    [Parameter, EditorRequired] public DeviceHealthSnapshot Device { get; set; } = default!;
+    [Parameter] public bool Selected { get; set; }
+    [Parameter] public EventCallback<DeviceHealthSnapshot> OnSelected { get; set; }
+
+    private Task OnSelect() => OnSelected.InvokeAsync(Device);
+
+    // Mirrors the thresholds in SignalIntegrityEngine.TierFor.
+    private string TierReason => Device.Tier switch
+    {
+        IntegrityTier.Platinum => "Score 95+ and a best streak of 120+",
+        IntegrityTier.Gold when Device.SignalIntegrityScore < 95 =>
+            $"Score {Device.SignalIntegrityScore:0.#} is under the 95 needed for Platinum",
+        IntegrityTier.Gold =>
+            $"Best streak of {Device.BestStreak} is under the 120 needed for Platinum",
+        IntegrityTier.Silver => "Score 72-87",
+        IntegrityTier.Bronze => "Score 50-71",
+        _ => "No telemetry received yet"
+    };
+
+    // Actuators report 1/0 rather than a measurement, so show the position instead.
+    private string FormattedValue => Device.Unit == "state"
+        ? (Device.LatestValue > 0.5 ? "OPEN" : "SHUT")
+        : Device.LatestValue.ToString("0.##", CultureInfo.InvariantCulture);
+
+    private string StateColour => Device.State switch
+    {
+        HealthState.Nominal => "var(--nominal)",
+        HealthState.Drifting => "var(--drifting)",
+        HealthState.Anomalous => "var(--anomalous)",
+        HealthState.Critical => "var(--critical)",
+        _ => "var(--offline)"
+    };
+}

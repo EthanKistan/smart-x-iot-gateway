@@ -1,0 +1,172 @@
+@page "/"
+@implements IDisposable
+@inject SmartXApiClient Api
+@inject OperatorSession Session
+@inject NavigationManager Navigation
+
+<PageTitle>Smart-X Gateway</PageTitle>
+
+<section class="hero">
+    <span class="eyebrow">Smart-X IoT Mesh · Ingestion &amp; Validation Gateway</span>
+    <h1>Every node in the mesh, legible at a glance.</h1>
+    <p class="lead">
+        Smart-X takes in telemetry from hundreds of ESP32 microcontrollers — soil moisture, power
+        draw, valve state, structural strain, radio signal — checks every reading against what that
+        node normally reports, and puts the ones that need a person in front of one.
+    </p>
+
+    <div class="btn-row">
+        @if (Session.IsSignedIn)
+        {
+            <a class="button" href="dashboard">Continue to your dashboard &rarr;</a>
+            <span class="hint inline">Signed in as <strong>@Session.Name</strong>.</span>
+        }
+        else
+        {
+            <a class="button" href="#start">Start a shift</a>
+        }
+        <a class="button ghost" href="about">What is Smart-X?</a>
+    </div>
+</section>
+
+@if (_error is not null)
+{
+    <div class="notice bad">@_error</div>
+}
+
+<div class="stat-row" style="margin:0 0 1.4rem">
+    <div class="stat">
+        <div class="k">Registered nodes</div>
+        <div class="v">@(_grid?.DeviceCount.ToString() ?? "—")</div>
+    </div>
+    <div class="stat">
+        <div class="k">Packets this run</div>
+        <div class="v">@(_grid?.TotalPackets.ToString("N0") ?? "—")</div>
+    </div>
+    <div class="stat">
+        <div class="k">Fleet integrity</div>
+        <div class="v" style="color:@ScoreColour">@(_grid is null ? "—" : _grid.FleetIntegrityScore.ToString("0.0"))</div>
+    </div>
+    <div class="stat">
+        <div class="k">Needing attention</div>
+        <div class="v" style="color:@(_grid?.DegradedCount > 0 ? "var(--anomalous)" : "var(--nominal)")">
+            @(_grid is null ? "—" : (_grid.DegradedCount + _grid.OfflineCount).ToString())
+        </div>
+    </div>
+</div>
+
+@* The three architectural pillars the brief asks the startup interface to offer, all live now
+   that the final part has built Network Topology. *@
+<h2 style="margin:0 0 .7rem">Architectural pillars</h2>
+<div class="grid cols-3" style="margin-bottom:1.4rem">
+    <a class="pillar active sec-ingestion" href="ingestion">
+        <span class="step">Pillar 01 · Live</span>
+        <h2>Sensor Data Ingestion and Telemetry</h2>
+        <p>
+            Register nodes, stream multi-typed telemetry through <code>TelemetryPacket&lt;T&gt;</code>,
+            attach configuration files and logs, and watch the pulse grid.
+        </p>
+        <span class="status">Open &rarr;</span>
+    </a>
+
+    <a class="pillar active sec-stream" href="command-stream">
+        <span class="step">Pillar 02 · Live</span>
+        <h2>Real-Time Command Stream and History</h2>
+        <p>
+            Every packet through FIFO and priority queues, manual overrides with a stack-backed
+            undo, and suggested actions learnt from what operators do.
+        </p>
+        <span class="status">Open &rarr;</span>
+    </a>
+
+    <a class="pillar active sec-topology" href="topology">
+        <span class="step">Pillar 03 · Live</span>
+        <h2>Network Topology and Mesh Routing</h2>
+        <p>
+            Mesh visualisation with graph traversal, balanced trees for historical range
+            queries, and a minimum spanning tree for power-efficient routing.
+        </p>
+        <span class="status">Open &rarr;</span>
+    </a>
+</div>
+
+<h2 style="margin:0 0 .7rem">How it keeps you on top of the mesh</h2>
+<div class="grid cols-3">
+    <div class="feature">
+        <span class="step">See it</span>
+        <h2>A grid that tells you where to look</h2>
+        <p>
+            Each node is a tile whose colour says what kind of fault it has and whose sweep speeds up
+            the worse it gets, so a second node going wrong is noticed without looking for it.
+        </p>
+    </div>
+    <div class="feature">
+        <span class="step">Own it</span>
+        <h2>Report it, take it, fix it</h2>
+        <p>
+            Spot a loose probe or a relay that keeps dropping? Raise it on the issue board against
+            the node, take ownership, and record what fixed it for whoever meets it next.
+        </p>
+    </div>
+    <div class="feature">
+        <span class="step">Come back to it</span>
+        <h2>Pick up where you left off</h2>
+        <p>
+            Every shift opens with what changed while you were away: which nodes misbehaved, whether
+            the fleet got healthier, and what the rest of the team raised or resolved.
+        </p>
+    </div>
+</div>
+
+<div id="start" style="margin-top:1.2rem">
+    @if (!Session.IsSignedIn)
+    {
+        <SignInCard OnSignedIn="@(() => Navigation.NavigateTo("dashboard"))" />
+    }
+    else if (Session.Profile is { } profile)
+    {
+        <div class="panel">
+            <div class="panel-head">
+                <div>
+                    <h2>Welcome back, @profile.Name</h2>
+                    <p>
+                        @profile.Rank · @profile.Points points ·
+                        @(profile.VisitStreak == 1 ? "1-day streak" : $"{profile.VisitStreak}-day streak")
+                    </p>
+                </div>
+                <a class="button" href="dashboard">Open dashboard &rarr;</a>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    private PulseGridDto? _grid;
+    private string? _error;
+
+    private string ScoreColour => _grid is null
+        ? "var(--ink)"
+        : _grid.FleetIntegrityScore switch
+        {
+            >= 88 => "var(--nominal)",
+            >= 70 => "var(--drifting)",
+            _ => "var(--critical)"
+        };
+
+    protected override async Task OnInitializedAsync()
+    {
+        Session.Changed += OnSessionChanged;
+
+        // Both at once: the stats do not depend on who is signed in.
+        var grid = Api.GetAsync<PulseGridDto>("api/telemetry/pulse-grid");
+        await Session.InitialiseAsync();
+
+        var result = await grid;
+        if (result.Succeeded) _grid = result.Value;
+        else _error = result.Error;
+    }
+
+    private void OnSessionChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Session.Changed -= OnSessionChanged;
+}

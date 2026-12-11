@@ -1,0 +1,119 @@
+@* One reported issue, with the next step in its workflow. Acknowledging says "I own this";
+   resolving asks what fixed it, so the record is useful to whoever meets the same fault next. *@
+@inject SmartXApiClient Api
+@inject OperatorSession Session
+
+<div class="issue sev-@Issue.Severity @(Issue.Status == IssueStatus.Resolved ? "done" : "")">
+    <div class="issue-top">
+        <span class="sev-pill">@Issue.Severity</span>
+        <span class="issue-title">@Issue.Title</span>
+        <span class="status-pill status-@Issue.Status">@Issue.Status</span>
+    </div>
+
+    <div class="issue-meta">
+        <span class="who">@Issue.DeviceName</span>
+        <span class="mono">@Issue.MacAddress</span>
+        · reported by @Issue.ReportedBy, @Ago(Issue.ReportedAt)
+        @if (Issue.Status == IssueStatus.Acknowledged && Issue.AcknowledgedBy is not null)
+        {
+            <text> · owned by @Issue.AcknowledgedBy</text>
+        }
+        @if (Issue.Status == IssueStatus.Resolved && Issue.ResolvedBy is not null)
+        {
+            <text> · resolved by @Issue.ResolvedBy, @Ago(Issue.ResolvedAt!.Value)</text>
+        }
+    </div>
+
+    @if (!Compact && !string.IsNullOrWhiteSpace(Issue.Details))
+    {
+        <p class="issue-details">@Issue.Details</p>
+    }
+
+    @if (Issue.Status == IssueStatus.Resolved && Issue.Resolution is not null)
+    {
+        <p class="issue-details"><strong>Fix:</strong> @Issue.Resolution</p>
+    }
+
+    @if (_error is not null)
+    {
+        <div class="notice bad">@_error</div>
+    }
+
+    @if (Issue.Status != IssueStatus.Resolved && Session.IsSignedIn)
+    {
+        @if (_resolving)
+        {
+            <div class="btn-row resolve-row">
+                <input type="text" @bind="_resolution" @bind:event="oninput" maxlength="300"
+                       placeholder="What fixed it?" aria-label="What fixed it" />
+                <button class="tiny" disabled="@(_busy || string.IsNullOrWhiteSpace(_resolution))" @onclick="ResolveAsync">
+                    Resolve +@OperatorProgress.PointsForResolve
+                </button>
+                <button class="ghost tiny" disabled="@_busy" @onclick="() => _resolving = false">Cancel</button>
+            </div>
+        }
+        else
+        {
+            <div class="btn-row">
+                @if (Issue.Status == IssueStatus.Open)
+                {
+                    <button class="ghost tiny" disabled="@_busy" @onclick="AcknowledgeAsync">
+                        Take ownership +@OperatorProgress.PointsForAcknowledge
+                    </button>
+                }
+                <button class="tiny" disabled="@_busy" @onclick="() => _resolving = true">Mark resolved…</button>
+            </div>
+        }
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public IssueDto Issue { get; set; } = default!;
+    [Parameter] public bool Compact { get; set; }
+
+    /// <summary>Raised with what the action earned, so the page can say so and reload.</summary>
+    [Parameter] public EventCallback<IssueActionResultDto> OnChanged { get; set; }
+
+    private bool _busy;
+    private bool _resolving;
+    private string _resolution = "";
+    private string? _error;
+
+    private Task AcknowledgeAsync() =>
+        ActAsync($"api/issues/{Issue.Id}/acknowledge", new IssueActionRequest { OperatorName = Session.Name! });
+
+    private Task ResolveAsync() =>
+        ActAsync($"api/issues/{Issue.Id}/resolve", new IssueActionRequest { OperatorName = Session.Name!, Resolution = _resolution });
+
+    private async Task ActAsync(string url, IssueActionRequest request)
+    {
+        _busy = true;
+        _error = null;
+
+        var result = await Api.PostAsync<IssueActionRequest, IssueActionResultDto>(url, request);
+        _busy = false;
+
+        if (!result.Succeeded)
+        {
+            _error = result.Error;
+            return;
+        }
+
+        _resolving = false;
+        _resolution = "";
+        Session.Apply(result.Value!.Operator);
+        await OnChanged.InvokeAsync(result.Value);
+    }
+
+    public static string Ago(DateTimeOffset at)
+    {
+        var span = DateTimeOffset.UtcNow - at;
+        return span.TotalMinutes switch
+        {
+            < 1 => "just now",
+            < 60 => $"{(int)span.TotalMinutes} min ago",
+            < 60 * 24 => $"{(int)span.TotalHours} h ago",
+            _ => $"{(int)span.TotalDays} d ago"
+        };
+    }
+}

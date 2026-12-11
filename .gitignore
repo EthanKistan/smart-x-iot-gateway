@@ -1,0 +1,28 @@
+## .NET build output
+bin/
+obj/
+[Dd]ebug/
+[Rr]elease/
+x64/
+x86/
+artifacts/
+publish/
+
+## Blazor / web assets
+wwwroot/dist/
+*.user
+*.suo
+
+## IDE
+.vs/
+.vscode/
+.idea/
+*.userprefs
+
+## Runtime data written by the gateway
+src/SmartX.Api/App_Data/
+
+## OS
+Thumbs.db
+.DS_Store
+desktop.ini

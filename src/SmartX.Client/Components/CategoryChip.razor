@@ -1,0 +1,7 @@
+@* A node's category as a coloured chip. The colour says what kind of node it is, never how it
+   is doing, so it uses the category palette and stays clear of the four state colours. *@
+<span class="chip cat cat-@Category">@Category.Label()</span>
+
+@code {
+    [Parameter, EditorRequired] public SensorCategory Category { get; set; }
+}

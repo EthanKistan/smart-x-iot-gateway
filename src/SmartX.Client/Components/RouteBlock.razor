@@ -1,0 +1,33 @@
+@* One route from a node to the gateway, as a row of stops, with a button to draw it on the map. *@
+
+<div class="route-block @(Drawn ? "drawn" : "")">
+    <div class="route-title">
+        <span><strong>@Title</strong> <span class="hint inline">· @Algorithm</span></span>
+        @if (Route is not null)
+        {
+            <button class="ghost tiny" disabled="@Drawn" @onclick="OnDraw">@(Drawn ? "On the map" : "Show on map")</button>
+        }
+    </div>
+    @if (Route is null)
+    {
+        <span class="hint">No route: the node is down or cut off.</span>
+    }
+    else
+    {
+        <div class="route-cost mono">@Route.Hops hop@(Route.Hops == 1 ? "" : "s") · @Route.CostMilliwatts.ToString("0.##") mW</div>
+        <ol class="route-stops">
+            @foreach (var stop in Route.Stops)
+            {
+                <li title="@stop.MacAddress">@stop.DisplayName</li>
+            }
+        </ol>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    [Parameter, EditorRequired] public string Algorithm { get; set; } = "";
+    [Parameter] public MeshRouteDto? Route { get; set; }
+    [Parameter] public bool Drawn { get; set; }
+    [Parameter] public EventCallback OnDraw { get; set; }
+}

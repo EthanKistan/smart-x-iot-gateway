@@ -1,0 +1,28 @@
+@inherits LayoutComponentBase
+@implements IDisposable
+@inject NavigationManager Navigation
+
+@* The section class gives each module its own colour: the page heading, stat cards, tabs and
+   charts on that page pick it up from --sec, so the operator can tell where they are at a glance. *@
+<div class="shell">
+    <NavMenu />
+    <main class="content sec-@Section">
+        @Body
+    </main>
+</div>
+
+@code {
+    private string Section => Navigation.ToBaseRelativePath(Navigation.Uri).Split('/', '?', '#')[0] switch
+    {
+        "ingestion" => "ingestion",
+        "command-stream" => "stream",
+        "topology" => "topology",
+        _ => "console"
+    };
+
+    protected override void OnInitialized() => Navigation.LocationChanged += OnLocationChanged;
+
+    private void OnLocationChanged(object? sender, LocationChangedEventArgs e) => StateHasChanged();
+
+    public void Dispose() => Navigation.LocationChanged -= OnLocationChanged;
+}

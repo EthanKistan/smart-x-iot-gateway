@@ -1,0 +1,64 @@
+@* A device's history over time, drawn from its AVL-tree timeline. The shaded band is
+   the node's operating envelope, so a reading outside it is visibly outside.
+
+   The SVG stretches to the panel (preserveAspectRatio="none", strokes kept at one width with
+   non-scaling-stroke); the labels are ordinary HTML beside it, so they stay readable at any
+   width instead of growing and shrinking with the drawing. *@
+
+@if (Timeline is null || Timeline.Points.Count < 2)
+{
+    <div class="empty">Not enough readings in this window yet.</div>
+}
+else
+{
+    <div class="timeline-chart">
+        <div class="y-labels mono">
+            <span>@_max.ToString("0.##", CultureInfo.InvariantCulture)</span>
+            <span>@_min.ToString("0.##", CultureInfo.InvariantCulture)</span>
+        </div>
+        <svg class="timeline" viewBox="0 0 @Width @Height" preserveAspectRatio="none" role="img"
+             aria-label="@($"{Timeline.DisplayName} over the last {(Timeline.To - Timeline.From).TotalMinutes:0} minutes")">
+            <rect x="0" y="@F(Y(EnvelopeTop))" width="@Width" height="@F(Math.Max(0, Y(EnvelopeBottom) - Y(EnvelopeTop)))" class="envelope" />
+            <polyline points="@Points" class="series" vector-effect="non-scaling-stroke" />
+        </svg>
+        <div class="x-labels mono">
+            <span>@Timeline.From.ToLocalTime().ToString("HH:mm:ss")</span>
+            <span class="dim">envelope @Timeline.ExpectedMin.ToString("0.##", CultureInfo.InvariantCulture)–@Timeline.ExpectedMax.ToString("0.##", CultureInfo.InvariantCulture) @Timeline.Unit</span>
+            <span>@Timeline.To.ToLocalTime().ToString("HH:mm:ss")</span>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public TimelineDto? Timeline { get; set; }
+
+    // Drawing units only; the SVG is stretched to the panel.
+    private const int Width = 1000, Height = 200;
+
+    private double _min, _max;
+
+    private double EnvelopeTop => Math.Min(_max, Timeline!.ExpectedMax);
+    private double EnvelopeBottom => Math.Max(_min, Timeline!.ExpectedMin);
+
+    protected override void OnParametersSet()
+    {
+        if (Timeline is null || Timeline.Points.Count < 2) return;
+
+        // Scale to the data and the envelope together, so both are always in view.
+        _min = Math.Min(Timeline.Points.Min(p => p.Value), Timeline.ExpectedMin);
+        _max = Math.Max(Timeline.Points.Max(p => p.Value), Timeline.ExpectedMax);
+        if (_max - _min < 1e-9) _max = _min + 1;
+    }
+
+    private double X(DateTimeOffset at)
+    {
+        var span = Math.Max(1, (Timeline!.To - Timeline.From).TotalMilliseconds);
+        return (at - Timeline.From).TotalMilliseconds / span * Width;
+    }
+
+    private double Y(double value) => (_max - value) / (_max - _min) * Height;
+
+    private string Points => string.Join(" ", Timeline!.Points.Select(p => $"{F(X(p.At))},{F(Y(p.Value))}"));
+
+    private static string F(double value) => value.ToString("0.#", CultureInfo.InvariantCulture);
+}
